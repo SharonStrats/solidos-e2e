@@ -145,6 +145,12 @@ export async function seedSlideshowFolderPaneCase (
       'image/svg+xml'
     )
   ))
+  await putResource(
+    page,
+    new URL('notes.txt', slideshowContainer).toString(),
+    'This resource is intentionally not an image.\n',
+    'text/plain'
+  )
 
   const webId = await page.evaluate(() => {
     const session = (window as typeof window & {

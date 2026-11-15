@@ -216,7 +216,7 @@ test.describe('folder-pane container presentation', () => {
   })
 
   for (const view of ['grid', 'list'] as const) {
-    test(`lists the preferred pane before Contents and opens either choice in ${view} view`, async ({ page }) => {
+    test(`keeps indexed container actions on the container in ${view} view`, async ({ page }) => {
       const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
       const addressBookUrl = new URL('navigation-contacts/', containerUrl).toString()
       await getViewButton(page, view === 'list' ? 'List' : 'Grid').click()
@@ -229,13 +229,19 @@ test.describe('folder-pane container presentation', () => {
       const actionMenu = addressBook.locator('solid-ui-resource-actions-menu')
       const actionMenuItems = actionMenu.locator('solid-ui-menu-item')
       await expect.poll(async () => (await actionMenuItems.allTextContents()).map(label => label.trim())).toEqual(
-        expect.arrayContaining(['Address book', 'Contents'])
+        expect.arrayContaining([expect.stringMatching(/^Contents( \(\d+\))?$/)])
       )
       const labels = (await actionMenuItems.allTextContents()).map(label => label.trim())
-      expect(labels.indexOf('Address book')).toBeLessThan(labels.indexOf('Contents'))
+      const contentsIndex = labels.findIndex(label => /^Contents( \(\d+\))?$/.test(label))
+      expect(contentsIndex).toBeGreaterThanOrEqual(0)
+      expect(labels).toEqual(expect.arrayContaining([
+        expect.stringMatching(/^Data( \(\d+\))?$/), 'About', 'Under The Hood'
+      ]))
 
       await actionMenu.getByRole('menuitem', { name: 'Address book', exact: true }).click()
       await expect(page.getByRole('main', { name: 'Address Book', exact: true })).toBeVisible()
+      await expect(page.locator('folder-pane-content > solid-ui-file-explorer-provider'))
+        .toHaveJSProperty('subjectUri', new URL('index.ttl#this', addressBookUrl).toString())
 
       await page.goto(getLocalRuntime().profileUrl, { waitUntil: 'domcontentloaded' })
       await openFolderPane(page, containerUrl)
@@ -248,12 +254,12 @@ test.describe('folder-pane container presentation', () => {
       const contentsMenu = contentsResource.locator('solid-ui-resource-actions-menu')
       const contentsMenuItems = contentsMenu.locator('solid-ui-menu-item')
       await expect.poll(async () => (await contentsMenuItems.allTextContents()).map(label => label.trim())).toEqual(
-        expect.arrayContaining(['Contents'])
+        expect.arrayContaining([expect.stringMatching(/^Contents( \(\d+\))?$/)])
       )
       // The action menu is re-rendered as the resource switches panes. Force
       // the click after the item is present so a transient host replacement
       // does not cancel the menu item's activation.
-      await contentsMenu.getByRole('menuitem', { name: 'Contents', exact: true }).click({ force: true })
+      await contentsMenu.getByRole('menuitem', { name: /^Contents( \(\d+\))?$/ }).click({ force: true })
 
       const contentsContainer = page.locator('folder-pane-content > folder-pane-container')
       await expect(contentsContainer).toHaveCount(1, { timeout: 15_000 })
@@ -355,6 +361,74 @@ test.describe('folder-pane container presentation', () => {
       await expect(page.locator('folder-pane-content > solid-ui-file-explorer-provider solid-ui-file-explorer-header')).toHaveCount(0)
     })
   }
+
+  test('keeps indexed container menu actions stable and renders each pane against its mapped subject', async ({ page }) => {
+    const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+    const addressBookUrl = new URL('navigation-contacts/', containerUrl).toString()
+    const resource = page.locator('folder-pane-container')
+      .locator(`[role="option"][about="<${addressBookUrl}>"]`)
+    await expect(resource).toBeVisible()
+    await resource.getByTitle('More options').click()
+
+    const rowMenu = resource.locator('solid-ui-resource-actions-menu')
+    await expect.poll(async () => (await rowMenu.locator('solid-ui-menu-item').allTextContents()).map(label => label.trim()))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/^Contents( \(\d+\))?$/)]))
+    const containerLabels = (await rowMenu.locator('solid-ui-menu-item').allTextContents()).map(label => label.trim())
+    expect(containerLabels).toContain('Address book')
+    expect(containerLabels).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^Data( \(\d+\))?$/), 'About', 'Under The Hood'
+    ]))
+    await rowMenu.getByRole('menuitem', { name: /^Data( \(\d+\))?$/ }).click()
+
+    const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
+    await expect(provider).toHaveJSProperty('subjectUri', addressBookUrl)
+    await expect(provider.getByRole('table', { name: /^Data content for/ })).toContainText('index.ttl')
+
+    const headerMenu = page.locator('folder-pane-storage-header solid-ui-resource-actions-menu')
+    for (const action of [
+      { label: /^Data .* as N3$/, pane: 'n3' },
+      { label: /^As RDF\/XML/, pane: 'RDFXML' },
+      { label: /^About$/, pane: 'default' },
+      { label: /^Under The Hood$/, pane: 'internal' }
+    ]) {
+      await headerMenu.getByTitle('More options').click()
+      await expect.poll(async () =>
+        (await headerMenu.locator('solid-ui-menu-item').allTextContents()).map(label => label.trim())
+      ).toEqual(containerLabels)
+      await headerMenu.getByRole('menuitem', { name: action.label }).click()
+      await expect(provider).toHaveJSProperty('subjectUri', addressBookUrl)
+      await expect.poll(() => provider.evaluate(element =>
+        (element as HTMLElement & { pane?: { name?: string } }).pane?.name
+      )).toBe(action.pane)
+      if (action.pane === 'n3' || action.pane === 'RDFXML') {
+        const content = () => provider.locator('solid-panes-editor-card').evaluate(element =>
+          (element as HTMLElement & { content: string }).content
+        )
+        await expect.poll(content).toContain('index.ttl')
+        expect(await content()).toContain('contains')
+      }
+    }
+
+    await headerMenu.getByTitle('More options').click()
+    await headerMenu.getByRole('menuitem', { name: /^Contents( \(\d+\))?$/ }).click()
+    await expect(page.locator('folder-pane-content > folder-pane-container')).toBeVisible()
+
+    const indexUrl = new URL('index.ttl', addressBookUrl).toString()
+    const indexResource = page.locator('folder-pane-content folder-pane-container')
+      .locator(`[role="option"][about="<${indexUrl}>"]`)
+    await expect(indexResource).toBeVisible()
+    await indexResource.getByTitle('More options').click()
+    const indexMenu = indexResource.locator('solid-ui-resource-actions-menu')
+    await expect(indexMenu.getByRole('menuitem', { name: /^Data( \(\d+\))?$/ })).toBeVisible()
+    await indexMenu.getByRole('menuitem', { name: /^Data( \(\d+\))?$/ }).click()
+
+    await expect(provider).toHaveCount(1)
+    await expect(provider).toHaveJSProperty('subjectUri', indexUrl)
+    await expect.poll(() => provider.evaluate(element =>
+      (element as HTMLElement & { pane?: { name?: string } }).pane?.name
+    )).toBe('dataContents')
+    await expect(provider.getByRole('table', { name: /^Data content for/ })).toBeVisible()
+  })
 
   test('saves inherited folder sharing as folder and contents while keeping the owner', async ({ page }) => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
@@ -918,6 +992,7 @@ test.describe('folder-pane container presentation', () => {
             signal: AbortSignal.timeout(10_000)
           })
         }
+
       }, documentUrl)
     }
   })

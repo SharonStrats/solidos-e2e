@@ -8,5 +8,8 @@ blob-report/
 storage-state/
 .e2e-runtime.json
 .access-control-runtime.json
+tests/questionaire-pane/*
+!tests/questionaire-pane/
+!tests/questionaire-pane/standalone.spec.ts
 *.local.json
 .DS_Store

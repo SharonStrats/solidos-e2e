@@ -318,6 +318,23 @@ The suite uses the same disposable authenticated runtime as the other
 folder-pane tests and is skipped unless `E2E_RUN_FOLDER_PANE=true` and
 `E2E_FOLDER_PANE_CONTAINER_URL` (or a runtime pod URL) are available.
 
+### Questionnaire-pane standalone tests
+
+Questionnaire-pane coverage is intentionally separate from the SolidOS
+application flow because the questionnaire pane is currently served from its
+own standalone Vite application:
+
+```bash
+E2E_QUESTIONAIRE_BASE_URL=http://localhost:4200 \
+npm run test:questionaire-pane
+```
+
+The suite is located under `tests/questionaire-pane/` and verifies that the
+standalone application loads independently and presents a useful
+unauthenticated landing state. It is not included in the default SolidOS
+workflow. Set `E2E_RUN_QUESTIONAIRE_PANE=true` when invoking Playwright
+directly.
+
 The deletion regression uses a Turtle resource with real RDF statements,
 opens Under The Hood, confirms deletion, checks the success dialog and HTTP
 404, and verifies removal from the folder view. This covers RDF cleanup as
