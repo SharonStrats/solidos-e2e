@@ -1,6 +1,7 @@
 import { test, expect } from '../../fixtures/test.js'
 import type { Page } from '@playwright/test'
 import { authenticateProfileOwner } from '../../fixtures/authenticate-owner.js'
+import { createResource } from '../../fixtures/folder-pane.js'
 import { openFolderPane } from '../../fixtures/open-folder-pane.js'
 
 async function authenticatedFetch (page: Page, url: string, init: RequestInit = {}) {
@@ -68,7 +69,7 @@ test.describe('folder-pane deletion', () => {
       const dialog = page.locator('solid-panes-resource-action-dialog')
       const nativeDialog = dialog.getByRole('dialog', { name: 'Delete resource', exact: true })
       await expect(nativeDialog).toBeVisible()
-      await expect(nativeDialog).toHaveAccessibleDescription(`Are you sure you want to delete <${fileUrl}>? This cannot be undone.`)
+      await expect(nativeDialog).toHaveAccessibleDescription(`Are you sure you want to delete "delete test ${fileName}"? This can't be undone.`)
       const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
       await expect(cancel).toBeFocused()
       await page.keyboard.press('Enter')
@@ -106,6 +107,35 @@ test.describe('folder-pane deletion', () => {
       await expect.poll(async () => (await authenticatedFetch(page, fileUrl)).status)
         .toBe(404)
       await expect(resource).toHaveCount(0)
+    } finally {
+      const response = await authenticatedFetch(page, fileUrl, { method: 'DELETE' })
+      expect(
+        response.ok || response.status === 404,
+        `Could not clean up ${fileUrl}: ${response.status}`
+      ).toBeTruthy()
+    }
+  })
+
+  test('keeps delete actions available when a malformed DOCX preview fails', async ({ page }) => {
+    const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+    const fileName = `folder-pane-malformed-${Date.now()}.docx`
+    const fileUrl = new URL(fileName, containerUrl).toString()
+
+    await createResource(page, containerUrl, fileName, 'not a valid DOCX archive', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await openFolderPane(page, containerUrl)
+      const resource = page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)
+      await expect(resource).toBeVisible()
+      await resource.click()
+
+      const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
+      await expect(provider).toHaveCount(1)
+      await expect(provider.locator('solid-ui-resource-actions-menu')).toBeVisible()
+      await provider.locator('solid-ui-resource-actions-menu').first().getByTitle('More options').click()
+      await provider.getByRole('menuitem', { name: 'Under The Hood', exact: true }).click()
+      await expect(provider.locator('.internalPaneDeleteButton')).toBeVisible()
     } finally {
       const response = await authenticatedFetch(page, fileUrl, { method: 'DELETE' })
       expect(

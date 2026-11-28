@@ -26,6 +26,17 @@ type NavigationTargets = {
   browse: string
 }
 
+declare global {
+  interface Window {
+    startupObservation?: {
+      authPending: boolean
+      accessDeniedSeen: boolean
+      profileHeadingSeen: boolean
+      releaseAuth: () => void
+    }
+  }
+}
+
 // A freshly created account's first page load also initialises its type
 // indexes and preferences, which can delay the first render by several seconds.
 const expect = baseExpect.configure({ timeout: 20_000 })
@@ -89,7 +100,73 @@ test.describe('logged in, viewing my own content', () => {
 
     await expect(page.locator('solid-ui-account')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Navigation E2E resource' })).toBeVisible()
+    await expect(page.locator('solid-ui-file-explorer-header')).toHaveCount(1)
     await expectNoFolderView(page)
+  })
+
+  test('an authenticated resource stays loading until session restoration finishes on refresh', async ({ page }) => {
+    const targets = navigationTargets()
+    await page.addInitScript(() => {
+      type StartupWindow = Window & {
+        SolidLogic?: { authn: { checkUser: (...args: unknown[]) => Promise<unknown> } }
+      }
+      const startupWindow = window as StartupWindow
+      let releaseAuth: () => void = () => { throw new Error('Authentication gate is not initialized.') }
+      const authGate = new Promise<void>(resolve => { releaseAuth = resolve })
+      const observation = {
+        authPending: false,
+        accessDeniedSeen: false,
+        profileHeadingSeen: false,
+        releaseAuth
+      }
+      startupWindow.startupObservation = observation
+      const observe = () => {
+        observation.accessDeniedSeen ||= !!document.querySelector('solid-ui-error-state[title="Access denied"]')
+        const heading = document.querySelector('solid-panes-profile-heading')
+        observation.profileHeadingSeen ||= !!heading?.getClientRects().length
+      }
+      new MutationObserver(observe).observe(document, { subtree: true, childList: true, attributes: true })
+      document.addEventListener('DOMContentLoaded', () => {
+        const authn = startupWindow.SolidLogic?.authn
+        if (!authn) throw new Error('SolidOS authentication is unavailable.')
+        const checkUser = authn.checkUser
+        authn.checkUser = async (...args) => {
+          observation.authPending = true
+          await authGate
+          authn.checkUser = checkUser
+          return checkUser.apply(authn, args)
+        }
+      }, { once: true })
+    })
+
+    for (const navigation of ['open', 'refresh'] as const) {
+      if (navigation === 'open') await page.goto(targets.ownerResource, { waitUntil: 'load' })
+      else await page.reload({ waitUntil: 'load' })
+
+      await expect.poll(() => page.evaluate(() =>
+        window.startupObservation?.authPending
+      )).toBe(true)
+      await page.evaluate(() => window.dispatchEvent(new Event('mashlib:layoutchange')))
+      await expect(page.locator('#OutlineView solid-ui-file-explorer-header')).toHaveCount(0)
+      await expect(page.locator('#OutlineView solid-ui-error-state')).toHaveCount(0)
+      await page.evaluate(() => {
+        if (!window.startupObservation) throw new Error('Startup observation is unavailable.')
+        window.startupObservation.releaseAuth()
+      })
+
+      await expect(page.locator('solid-ui-account')).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Navigation E2E resource' })).toBeVisible()
+      await expect(page.locator('solid-ui-file-explorer-header')).toHaveCount(1)
+      await expectNoFolderView(page)
+      expect(await page.evaluate(() => {
+        const observation = window.startupObservation
+        if (!observation) throw new Error('Startup observation is unavailable.')
+        return {
+          accessDeniedSeen: observation.accessDeniedSeen,
+          profileHeadingSeen: observation.profileHeadingSeen
+        }
+      })).toEqual({ accessDeniedSeen: false, profileHeadingSeen: false })
+    }
   })
 
   test('a plain container shows the folder container only', async ({ page }) => {
@@ -432,6 +509,7 @@ async function expectContainerView (page: Page): Promise<void> {
   await expect(folderContainer(page)).toBeVisible()
   await expect(page.locator('folder-pane-storage-header')).toBeVisible()
   await expect(page.locator('folder-pane-sidebar')).toHaveCount(0)
+  await expectNoFileExplorerHeader(page)
 }
 
 async function expectNoFolderView (page: Page): Promise<void> {

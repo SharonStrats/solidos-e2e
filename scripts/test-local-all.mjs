@@ -33,6 +33,7 @@ const environment = {
   E2E_USE_LOCAL_RUNTIME: 'true',
   E2E_RUN_PROFILE_NAVIGATION: 'true',
   E2E_RUN_DATABROWSER: 'true',
+  E2E_RUN_HUMAN_READABLE: 'true',
   E2E_RUN_ACCESS_CONTROL_SERVER: 'true'
 }
 

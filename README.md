@@ -331,9 +331,10 @@ npm run test:questionaire-pane
 
 The suite is located under `tests/questionaire-pane/` and verifies that the
 standalone application loads independently and presents a useful
-unauthenticated landing state. It is not included in the default SolidOS
-workflow. Set `E2E_RUN_QUESTIONAIRE_PANE=true` when invoking Playwright
-directly.
+unauthenticated landing state, verifies that **My quizzes** contains only the
+quiz-taking and study-card sections, and checks navigation back to Home. It is
+not included in the default SolidOS workflow. Set
+`E2E_RUN_QUESTIONAIRE_PANE=true` when invoking Playwright directly.
 
 The deletion regression uses a Turtle resource with real RDF statements,
 opens Under The Hood, confirms deletion, checks the success dialog and HTTP
@@ -695,6 +696,7 @@ no gates is safe discovery mode: gated tests are reported as skipped.
 | `tests/profile/profile-navigation.spec.ts` | Account menu, profile routes, browser back, friendship and logged-out controls | `E2E_RUN_PROFILE_NAVIGATION`; `npm run test:local` |
 | `tests/navigation/navigation-and-view.spec.ts` | Suffix/subdomain navigation and explorer/header view matrix | `npm run test:navigation` |
 | `tests/databrowser/databrowser.spec.ts` | Authenticated mashlib Databrowser navigation, RDF subjects, previews and MIME isolation | `E2E_RUN_DATABROWSER`; `npm run test:local` |
+| `tests/human-readable/human-readable.spec.ts` | Dedicated Markdown, plain-text, JSON, standard HTML, Dokieli HTML and PDF renderer coverage | `E2E_RUN_HUMAN_READABLE`, local profile runtime; `npm run test:local` |
 | `tests/databrowser/browse.spec.ts` | Standalone `browse.html` shell, URI navigation, authenticated private storage-root access | `E2E_RUN_DATABROWSER`; authenticated case also needs local-profile runtime |
 | `tests/folder-pane/folder-pane-container.spec.ts` | Grid/list presentation, selection, Home navigation, access indicators, menus and pane routing | `npm run test:folder-pane` |
 | `tests/folder-pane/folder-pane-resources.spec.ts` | Representative resource panes, image/HTML previews and content scrolling | `npm run test:folder-pane` |
@@ -868,8 +870,10 @@ The command runs these five suites serially:
 - `folder-pane-container.spec.ts` verifies grid/list presentation and stable
   resource identities, resource selection and Home navigation, pane switching,
   access indicators, Manage Access opening the Sharing pane for the exact
-  file or container, inherited sharing grants and owner retention, and
+  file or container, and
   storage Add-menu basics including Upload, Source, and Folder creation.
+  The legacy inherited-sharing dialog scenario is skipped because the
+  release uses the Sharing pane instead.
   The MP4 upload check uses a small in-memory fixture to test filename handling
   and video-preview routing; it is not a large-file upload or playback test.
   File-resource menu tests wait for pane discovery and target the labelled action
@@ -884,6 +888,27 @@ The command runs these five suites serially:
   rendered pane. It also seeds image and HTML resources for pane-content
   scrolling and preview isolation coverage, including keeping content below
   the explorer header.
+  Resource tests have a 120-second overall budget because each includes a real
+  OIDC login, authenticated fixture writes, and browser interactions. Individual
+  assertions still use their normal bounded waits; no fixed sleeps or retries
+  are needed to select a resource by its URI. Source-save coverage verifies
+  authenticated HTTP content and the editor returning to read-only mode rather
+  than expecting a success message that the application does not emit.
+  To check repeatability without retries, run:
+
+  ```bash
+  npm run test:folder-pane -- tests/folder-pane/folder-pane-resources.spec.ts --repeat-each=2 --retries=0
+  ```
+
+  The Source leave/reopen test verifies saved content in read-only view and
+  checks that explicitly selecting Edit reopens the editor with that content.
+  It does not require automatic keyboard focus after saving.
+- `folder-pane-slideshow.spec.ts` verifies that an individual image opens in the
+  image pane, while containers default to Folder/Contents. One-image and
+  two-image containers must offer Slideshow as an explicit menu choice in
+  standalone, grid, and list views. Multi-image coverage also checks next/previous
+  navigation and returning to Contents. Empty/indexed container menus retain
+  their Contents option.
 - `folder-pane-created-resources.spec.ts` discovers non-global panes with
   `mintNew` support, creates a Turtle resource for each through authenticated
   requests, opens it through the folder UI, checks the rendered pane, and
@@ -897,6 +922,15 @@ The command runs these five suites serially:
   files and rendered targets, and recursively removes its disposable nested
   container after each test. Its serial describe and the wrapper's single
   worker prevent concurrent writes to the same pod.
+  Created non-container resources retain their file-explorer header, including
+  resources opened through an indexed application route.
+- Mobile layout checks distinguish a hidden sidebar toggle's `aria-label` from
+  its accessible name: hidden controls are not exposed in the accessibility
+  tree. Storage breadcrumbs remain visible on mobile, showing the parent
+  navigation link while hiding the current location when there is a parent.
+- The deletion test identifies the resource by its displayed title in the
+  confirmation and retains the cancel, focus-trap, focus-return, and persisted
+  deletion checks.
 
 Container presentation tests also cover grid/list switching, preserving resource identity,
 and mouse/keyboard selection events. Run them against the authenticated disposable pod:
@@ -918,3 +952,26 @@ storage header and sidebar. The tests then navigate directly to each resource's
 container URL: this solo-resource route renders the pane for the expected
 `index.ttl#this` subject without the storage header, sidebar, or container
 listing. Choosing **Storage** afterwards returns to the standard storage shell.
+
+## Pad collaboration coverage
+
+The opt-in `tests/pad/pad-collaboration.spec.ts` exercises the real pad inputs
+against a disposable pad application URL. It covers debounced rapid typing,
+concurrent tab saves, and the invariant that a concurrent save settles to one
+consistent line rather than duplicated content.
+
+Authentication and server startup are intentionally not hidden in this suite.
+Prepare the local Pivot runtime first, then run:
+
+```bash
+E2E_RUN_PAD_COLLAB=true \
+E2E_USE_LOCAL_RUNTIME=true \
+E2E_PAD_URL=http://localhost:3100/<disposable-pad-app-url> \
+npm run test:e2e -- tests/pad/pad-collaboration.spec.ts
+```
+
+The suite skips unless both opt-in variables are set. `E2E_PAD_URL` must open
+the pad pane (not the raw Turtle document), and the resource must be disposable
+because the tests intentionally mutate it. If local authentication or Pivot
+startup is unavailable, leave the gate disabled; the test remains viable
+scaffolding for a configured E2E environment.

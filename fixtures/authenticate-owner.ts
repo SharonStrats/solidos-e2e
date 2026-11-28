@@ -50,14 +50,14 @@ async function completeIdentityProviderLogin (page: Page, user: TestUser, return
   const returnedToApplication = (url: URL) =>
     url.origin === returnOrigin && !url.pathname.startsWith('/.account/')
   try {
-    await page.waitForURL(returnedToApplication, { timeout: 30_000 })
+    await page.waitForURL(returnedToApplication, { waitUntil: 'domcontentloaded', timeout: 30_000 })
   } catch (error) {
     if (!page.url().includes('/.account/')) throw error
     console.log(`[e2e ${new Date().toISOString()}] Authorization redirect did not complete within 30s; retrying the consent page once.`)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await waitForConsentAuthorization(page)
     await page.getByRole('button', { name: 'Authorize', exact: true }).click()
-    await page.waitForURL(returnedToApplication, { timeout: 30_000 })
+    await page.waitForURL(returnedToApplication, { waitUntil: 'domcontentloaded', timeout: 30_000 })
   }
 }
 

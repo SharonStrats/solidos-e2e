@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 
 const solidOsBaseUrl = 'http://localhost:3100'
 const questionnaireBaseUrl = process.env.E2E_QUESTIONAIRE_BASE_URL || 'http://localhost:4200'
-const studyCardEndpoint = process.env.E2E_STUDY_CARD_ENDPOINT || 'http://localhost:5001'
+const studyCardEndpoint = process.env.E2E_STUDY_CARD_ENDPOINT || 'http://127.0.0.1:5001'
 const runtimeFile = resolve(process.env.E2E_RUNTIME_FILE || '.e2e-runtime.json')
 const pivotDataRoot = process.env.E2E_PIVOT_DATA_ROOT || resolve('../pivot/data')
 

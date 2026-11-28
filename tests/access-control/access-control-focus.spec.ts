@@ -64,10 +64,10 @@ const subjectCases: SubjectCase[] = [
   { type: 'origin', value: 'browser.example.test', optionName: 'Use origin https://browser.example.test' },
   { type: 'agent', value: 'http://127.0.0.1:3101/subjects/viewer#me', optionName: 'E2E Viewer' }
 ]
-const roles = ['Viewer', 'Poster', 'Submitter', 'Owner', 'Editor'] as const
+const roles = ['Viewer', 'Commenter', 'Appender', 'Owner', 'Admin', 'Editor'] as const
 
 async function selectRole (page: Page, input: Locator, role: string) {
-  const roles = ['No Access', 'Viewer', 'Poster', 'Submitter', 'Owner', 'Editor']
+  const roles = ['Owner', 'Admin', 'Editor', 'No Access', 'Viewer', 'Commenter', 'Appender']
   await input.focus()
   const current = roles.indexOf(await input.inputValue())
   const target = roles.indexOf(role)
@@ -81,9 +81,21 @@ async function selectRole (page: Page, input: Locator, role: string) {
 async function addSubject (page: Page, subject: SubjectCase, role: string) {
   const inputs = comboboxes(page)
   const principal = inputs.nth(0)
-  await selectRole(page, inputs.nth(1), role)
   await principal.fill(subject.value)
   await page.getByRole('option', { name: subject.optionName }).click()
+  await expect(inputs.nth(1)).toBeEnabled()
+  await selectRole(page, inputs.nth(1), role)
+}
+
+async function selectScope (page: Page, input: Locator, scope: string) {
+  await selectVisibleOption(page, input, scope)
+}
+
+async function selectVisibleOption (page: Page, input: Locator, value: string) {
+  await input.click()
+  const option = page.getByRole('option', { name: value, exact: true })
+  await expect(option).toBeVisible()
+  await option.click()
 }
 
 async function saveAndReadState (page: Page) {
@@ -100,7 +112,7 @@ async function openProtectedRoot (page: Page) {
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Open protected root sharing settings' }).click()
   await expect(dialog(page)).toBeVisible()
-  await expect(page.getByText('This is a protected storage resource.')).toHaveCount(0)
+  await expect(page.getByText('This is a protected storage resource.')).toBeVisible()
   await page.locator('solid-ui-access-control-modal').evaluate((modal: HTMLElement & {
       accessGrants: Array<{
         agent: string[]
@@ -157,6 +169,7 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await page.goto('/access-control')
     await page.getByRole('button', { name: 'Open sharing settings' }).click()
     await expect(dialog(page)).toBeVisible()
+    await expect(comboboxes(page).first()).toBeEnabled()
   })
 
   test('keeps the complete keyboard flow visible and operable', async ({ page }) => {
@@ -167,6 +180,7 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     const authenticatedRole = comboboxes(page).nth(-2)
     const publicRole = comboboxes(page).nth(-1)
     const copyLink = page.getByRole('button', { name: 'Copy Link' })
+    const reset = page.getByRole('button', { name: 'Reset sharing' })
     const cancel = page.getByRole('button', { name: 'Cancel' })
     const save = page.getByRole('button', { name: 'Save Changes' })
 
@@ -182,16 +196,14 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect(principal).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByRole('option', { name: 'Use origin https://example.test' })).toBeVisible()
     await page.keyboard.press('Enter')
-    const removePendingGrant = page.getByRole('button', { name: /Remove https:\/\/trusted\.example\.test/ })
-    await expect(removePendingGrant).toBeVisible()
-
+    await expect(page.locator('.access-grants-pending-item')).toHaveCount(1)
     await page.keyboard.press('Tab')
-    await expectVisibleKeyboardFocus(removePendingGrant)
     await page.keyboard.press('Tab')
     await expectVisibleKeyboardFocus(addRole)
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
-    await expect(addRole).not.toHaveValue('Viewer')
+    await expect(page.locator('.access-grants-pending-item')).toHaveCount(0)
+    await expect(page.locator('solid-ui-access-control-add-access .access-role-select--top input')).toHaveValue('No Access')
 
     await page.keyboard.press('Tab')
     await expectVisibleKeyboardFocus(search)
@@ -210,6 +222,8 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await page.keyboard.press('Tab')
     await expectVisibleKeyboardFocus(publicRole)
     await page.keyboard.press('Tab')
+    await expectVisibleKeyboardFocus(reset)
+    await page.keyboard.press('Tab')
     await expectVisibleKeyboardFocus(cancel)
     await page.keyboard.press('Tab')
     await expectVisibleKeyboardFocus(save)
@@ -217,16 +231,11 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await page.keyboard.press('Shift+Tab')
     await expectVisibleKeyboardFocus(cancel)
     await page.keyboard.press('Shift+Tab')
+    await expectVisibleKeyboardFocus(reset)
+    await page.keyboard.press('Shift+Tab')
     await expectVisibleKeyboardFocus(publicRole)
 
-    await removePendingGrant.focus()
-    await expectVisibleKeyboardFocus(removePendingGrant)
-    await page.keyboard.press('Enter')
-    await expect(removePendingGrant).toHaveCount(0)
-
-    await page.keyboard.press('Tab')
-    await expectVisibleKeyboardFocus(addRole)
-    await page.keyboard.press('Tab')
+    await search.focus()
     await expectVisibleKeyboardFocus(search)
 
     await cancel.focus()
@@ -256,6 +265,17 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
 
     await expect(dialog(page)).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Open sharing settings' })).toBeFocused()
+  })
+
+  test('saves access for a non-container resource with file scope', async ({ page }) => {
+    await addSubject(page, subjectCases[0], 'Editor')
+
+    await expect(page.locator('.access-control-advanced-sharing')).toHaveCount(0)
+    const state = await saveAndReadState(page)
+    const lastScope = await page.evaluate(() => (window as unknown as { __accessControlLastScope: string }).__accessControlLastScope)
+
+    expect(lastScope).toBe('file')
+    expect((state as { subjectCount: number }).subjectCount).toBeGreaterThan(0)
   })
 
   test('does not expose condition editing and preserves an existing condition', async ({ page }) => {
@@ -290,13 +310,15 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
         expect(grant, `${subject.type} ${role} grant`).toBeTruthy()
         expect(grant?.mode).toEqual(role === 'Viewer'
           ? ['Read']
-          : role === 'Poster'
+          : role === 'Commenter'
             ? ['Read', 'Append']
-            : role === 'Submitter'
+            : role === 'Appender'
               ? ['Append']
               : role === 'Owner'
                 ? ['Read', 'Write', 'Control']
-                : ['Read', 'Write'])
+                : role === 'Admin'
+                  ? ['Read', 'Control']
+                  : ['Read', 'Write'])
       }
     }
   })
@@ -320,6 +342,8 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
       await page.getByRole('button', { name: 'Open sharing settings' }).click()
       await expect(dialog(page)).toBeVisible()
       const updatedRow = page.locator('.access-grants-list li').first()
+      await expect(updatedRow.locator('solid-ui-combobox-option', { hasText: 'No Access' })).toHaveCount(1)
+      await expect(updatedRow.locator('solid-ui-combobox-option', { hasText: 'Remove' })).toHaveCount(0)
       await selectRole(page, comboboxes(page).nth(3), 'No Access')
       const state = await saveAndReadState(page) as { grants: unknown[] }
       expect(state.grants).toHaveLength(0)
@@ -353,21 +377,180 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     expect(revoked.grants.some(grant => grant.agentClass.includes('http://xmlns.com/foaf/0.1/Agent'))).toBe(false)
   })
 
-  test('keeps Advanced unavailable for now and saves linked folder access by default', async ({ page }) => {
+  test('shows Advanced for containers and saves linked folder access by default', async ({ page }) => {
     await resetAcl(page)
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Open folder sharing settings' }).click()
     await expect(dialog(page)).toBeVisible()
+    await expect(comboboxes(page).first()).toBeEnabled()
 
-    await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveCount(0)
+    const advancedToggle = page.getByRole('switch', { name: 'Advanced', exact: true })
+    await expect(advancedToggle).toBeVisible()
+    await expect(advancedToggle).toHaveAttribute('aria-checked', 'false')
+    await expect(page.getByLabel('Applies To')).toHaveCount(0)
+    await advancedToggle.click()
+    await expect(advancedToggle).toHaveAttribute('aria-checked', 'true')
     await addSubject(page, subjectCases[0], 'Viewer')
+    await expect(page.locator('solid-ui-access-control-shared-access solid-ui-combobox.access-scope-select input[role="combobox"]')).toHaveCount(2)
     await page.getByRole('button', { name: 'Save Changes' }).click()
     await expect(dialog(page)).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => (window as unknown as { __accessControlLastScope: string }).__accessControlLastScope))
       .toBe('folder+contents')
   })
 
-  test('warns and disables edits for mixed folder and contents policies', async ({ page }) => {
+  test('restores Applies To for saved folder-only and contents-only grants', async ({ page }) => {
+    await resetAcl(page)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Open folder sharing settings' }).click()
+    await expect(dialog(page)).toBeVisible()
+
+    await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+    await addSubject(page, subjectCases[0], 'Viewer')
+    await addSubject(page, subjectCases[1], 'Viewer')
+
+    const sharedRows = page.locator('solid-ui-access-control-shared-access .access-grants-list li')
+    const agentScope = sharedRows.filter({ hasText: 'E2E Agent' })
+      .locator('solid-ui-combobox.access-scope-select input[role="combobox"]')
+    const groupScope = sharedRows.filter({ hasText: 'E2E Group' })
+      .locator('solid-ui-combobox.access-scope-select input[role="combobox"]')
+    await expect(agentScope).toHaveCount(1)
+    await expect(groupScope).toHaveCount(1)
+    await selectScope(page, agentScope, 'Folder Only')
+    await selectScope(page, groupScope, 'Contents Only')
+
+    await page.getByRole('button', { name: 'Save Changes' }).click()
+    await expect(dialog(page)).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Open folder sharing settings' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await expect(page.getByRole('switch', { name: 'Advanced', exact: true })).toHaveAttribute('aria-checked', 'true')
+    const restoredScopes = page.locator('solid-ui-access-control-shared-access solid-ui-combobox.access-scope-select input[role="combobox"]')
+    await expect(restoredScopes).toHaveCount(3)
+    await expect.poll(async () => restoredScopes.evaluateAll(inputs =>
+      inputs.map(input => (input as HTMLInputElement).value)
+    )).toEqual(expect.arrayContaining(['Folder Only', 'Contents Only']))
+  })
+
+  test('keeps separate folder and contents access for the same person', async ({ page }) => {
+    await resetAcl(page)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Open folder sharing settings' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+
+    await addSubject(page, subjectCases[0], 'Viewer')
+    const firstGrant = page.locator('solid-ui-access-control-shared-access .access-grants-list li')
+      .filter({ hasText: 'E2E Agent' })
+    await selectScope(page, firstGrant.locator('solid-ui-combobox.access-scope-select input[role="combobox"]'), 'Folder Only')
+    await saveAndReadState(page)
+
+    await page.getByRole('button', { name: 'Open folder sharing settings' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await addSubject(page, subjectCases[0], 'Editor')
+    const agentGrants = page.locator('solid-ui-access-control-shared-access .access-grants-list li')
+      .filter({ hasText: 'E2E Agent' })
+    await expect(agentGrants).toHaveCount(2)
+    await selectScope(page, agentGrants.last().locator('solid-ui-combobox.access-scope-select input[role="combobox"]'), 'Contents Only')
+
+    const state = await saveAndReadState(page) as {
+      grants: Array<{ agent: string[], mode: string[], accessTo?: string[], default?: string[] }>
+    }
+    const personGrants = state.grants.filter(grant => grant.agent.includes(subjectCases[0].value))
+    expect(personGrants).toHaveLength(2)
+    const normalizedPersonGrants = personGrants.map(grant => ({
+      agent: grant.agent,
+      mode: grant.mode,
+      accessTo: grant.accessTo ?? [],
+      default: grant.default ?? []
+    }))
+    expect(normalizedPersonGrants).toEqual(expect.arrayContaining([
+      {
+        agent: [subjectCases[0].value],
+        mode: ['Read'],
+        accessTo: ['http://127.0.0.1:3101/shared-folder/'],
+        default: []
+      },
+      {
+        agent: [subjectCases[0].value],
+        mode: ['Read', 'Write'],
+        accessTo: [],
+        default: ['http://127.0.0.1:3101/shared-folder/']
+      }
+    ]))
+  })
+
+  test('keeps suggestion icons at their configured size', async ({ page }) => {
+    await expect(comboboxes(page).first()).toBeEnabled()
+    await comboboxes(page).first().fill('browser.example.test')
+    const option = page.getByRole('option', { name: 'Use origin https://browser.example.test', exact: true })
+    const icon = option.locator('.option-icon > icon-lucide-globe')
+    await expect(icon).toBeVisible()
+    await expect.poll(async () => {
+      const bounds = await icon.boundingBox()
+      return bounds && { width: bounds.width, height: bounds.height }
+    }).toEqual({ width: 13, height: 13 })
+    await option.click()
+    await expect(page.locator('.access-grants-pending-item')).toHaveCount(1)
+
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Open sharing settings' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await expect(comboboxes(page).first()).toBeEnabled()
+    await comboboxes(page).first().fill('trusted')
+    await expect(page.getByRole('option', { name: 'Trusted app: https://trusted.example.test', exact: true })
+      .locator('.option-icon > icon-lucide-globe')).toHaveCount(1)
+  })
+
+  test('queues multiple agents until a shared role is selected', async ({ page }) => {
+    for (const role of roles) {
+      if (await dialog(page).count()) {
+        await page.getByRole('button', { name: 'Close' }).click()
+        await expect(dialog(page)).toHaveCount(0)
+      }
+      await resetAcl(page)
+      await page.getByRole('button', { name: 'Open sharing settings' }).click()
+      await expect(dialog(page)).toBeVisible()
+      await expect(comboboxes(page).first()).toBeEnabled()
+
+      for (const subject of subjectCases.slice(0, 2)) {
+        await addSubject(page, subject, 'No Access')
+      }
+
+      await expect(page.locator('solid-ui-access-control-shared-access .access-grants-list li'))
+        .toContainText('No access grants')
+      await expect(page.locator('.access-grants-pending-item')).toHaveCount(2)
+
+      const inputs = comboboxes(page)
+      await expect(inputs.nth(1)).toBeEnabled()
+      await selectVisibleOption(page, inputs.nth(1), role)
+      const sharedList = page.locator('solid-ui-access-control-shared-access .access-grants-list')
+      await expect(sharedList).toContainText('E2E Agent')
+      await expect(sharedList).toContainText('E2E Group')
+      await expect(sharedList.locator('.access-grants-role input')).toHaveCount(2)
+      await expect(sharedList.locator('.access-grants-role input').first()).toHaveValue(role)
+      await expect(sharedList.locator('.access-grants-role input').nth(1)).toHaveValue(role)
+      await expect(page.locator('.access-grants-pending-item')).toHaveCount(0)
+      await expect(inputs.nth(0)).toHaveValue('')
+      await expect(page.locator('solid-ui-access-control-add-access .access-role-select--top input')).toHaveValue('No Access')
+      if (role === 'Owner') {
+        const sharedCombobox = page.locator('solid-ui-access-control-shared-access .access-grants-search-input')
+        const sharedSearch = sharedCombobox.locator('input')
+        await sharedCombobox.evaluate((combobox) => {
+          combobox.addEventListener('change', () => {
+            const selectedInput = combobox.shadowRoot?.querySelector<HTMLInputElement>('input')
+            combobox.dataset.displayValueAtChange = selectedInput?.value ?? ''
+          }, { once: true })
+        })
+        await sharedSearch.click()
+        await page.getByRole('option', { name: 'E2E Agent', exact: true }).click()
+        await expect(sharedCombobox).toHaveAttribute('data-display-value-at-change', 'E2E Agent')
+        await expect(sharedSearch).toHaveValue('E2E Agent')
+        await sharedSearch.fill('')
+      }
+    }
+  })
+
+  test('shows Applies To and allows edits for mixed folder and contents policies', async ({ page }) => {
     await resetAcl(page)
     await page.keyboard.press('Escape')
     await page.evaluate(() => (window as unknown as {
@@ -376,18 +559,34 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
 
     await page.getByRole('button', { name: 'Open folder sharing settings' }).click()
     await expect(dialog(page)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveCount(0)
-    const mixedScopeAlert = page.getByRole('alert').filter({ hasText: 'different access settings for the folder and its contents' })
-    await expect(mixedScopeAlert).toContainText('different access settings for the folder and its contents')
-    await expect(mixedScopeAlert).toContainText('Currently you can only add and/or update access on the folder and contents combined.')
-    await expect(comboboxes(page).first()).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(comboboxes(page).first()).toBeEnabled()
+    await expect(page.getByRole('switch', { name: 'Advanced', exact: true })).toBeVisible()
+    const appliesTo = page.locator('solid-ui-access-control-modal solid-ui-access-control-shared-access solid-ui-combobox.access-scope-select input[role="combobox"]')
+    await expect(page.getByRole('switch', { name: 'Advanced', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(appliesTo).toHaveCount(3)
+    await expect.poll(async () => appliesTo.evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value)))
+      .toEqual(expect.arrayContaining(['Contents Only', 'Folder Only']))
+    const folderScopeRow = page.locator('solid-ui-access-control-shared-access .access-grants-list li')
+      .filter({ hasText: 'scope folder 2' })
+    const folderScope = folderScopeRow.locator('solid-ui-combobox.access-scope-select input[role="combobox"]')
+    await expect(folderScope).toHaveValue('Folder Only')
+    await selectScope(page, folderScope, 'Contents Only')
+    await expect(comboboxes(page).first()).toBeEnabled()
+    const save = page.getByRole('button', { name: 'Save Changes' })
+    await expect(save).toBeEnabled()
+    await save.click()
+    await expect(dialog(page)).toHaveCount(0)
+    const state = await page.evaluate(() => (window as unknown as {
+      __accessControlState: () => { grants: Array<{ agent: string[], accessTo?: string[], default?: string[] }> }
+    }).__accessControlState())
+    const changedGrant = state.grants.find(grant => grant.agent[0]?.includes('scope-folder-2'))
+    expect(changedGrant?.accessTo).toEqual([])
+    expect(changedGrant?.default).toContain('http://127.0.0.1:3101/shared-folder/')
   })
 
   test('preserves inherited defaults when materializing folder ACL changes', async ({ page }) => {
     const scopes = [
-      { scope: 'folder', expectedDefault: false },
+      { scope: 'folder', expectedDefault: true },
       { scope: 'contents', expectedDefault: true },
       { scope: 'folder+contents', expectedDefault: true }
     ] as const
@@ -405,6 +604,7 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
       await page.keyboard.press('Escape')
       await page.getByRole('button', { name: 'Open folder sharing settings' }).click()
       await expect(dialog(page)).toBeVisible()
+      await expect(comboboxes(page).first()).toBeEnabled()
       await addSubject(page, subjectCases[0], 'Viewer')
       await page.getByRole('button', { name: 'Save Changes' }).click()
       await expect(dialog(page)).toHaveCount(0)
@@ -430,7 +630,6 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect(page.getByRole('option', { name: 'Trusted app: https://unrelated.example.test' })).toHaveCount(0)
     await expect(page.getByRole('option', { name: 'Use origin https://unrelated.example.test' })).toBeVisible()
 
-    await selectRole(page, comboboxes(page).nth(1), 'Editor')
     await principal.fill('trusted')
     const trustedOption = page.getByRole('option', { name: 'Trusted app: https://trusted.example.test' })
     await expect(trustedOption).toBeVisible()
@@ -438,6 +637,7 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await trustedOption.hover()
     await principal.press('Enter')
     await expect(page.getByRole('button', { name: /Remove https:\/\/trusted\.example\.test/ })).toBeVisible()
+    await selectRole(page, comboboxes(page).nth(1), 'Editor')
 
     const state = await saveAndReadState(page) as {
       grants: Array<{ agent: string[], agentGroup: string[], agentClass: string[], origin: string[], mode: string[] }>
@@ -462,8 +662,9 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await page.getByRole('button', { name: 'Open sharing settings' }).click()
     await expect(dialog(page)).toBeVisible()
     const inputs = comboboxes(page)
-    await selectRole(page, inputs.nth(1), 'Editor')
     await inputs.nth(0).fill('http://127.0.0.1:3101/subjects/agent#me')
+    await page.getByRole('option', { name: 'E2E Agent' }).click()
+    await selectRole(page, inputs.nth(1), 'Editor')
     await selectRole(page, comboboxes(page).nth(-2), 'Viewer')
     await selectRole(page, comboboxes(page).nth(-1), 'Viewer')
     const state = await saveAndReadState(page) as { grants: Array<{ agent: string[], agentClass: string[], mode: string[] }> }
@@ -524,11 +725,11 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect(page.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   })
 
-  test('does not offer reset to default for the protected site root', async ({ page }) => {
+  test('shows protected-resource status without offering reset to default', async ({ page }) => {
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Open protected root sharing settings' }).click()
     await expect(dialog(page)).toBeVisible()
-    await expect(page.getByText('This is a protected storage resource.')).toHaveCount(0)
+    await expect(page.getByText('This is a protected storage resource.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Reset custom sharing to default' })).toHaveCount(0)
   })
 

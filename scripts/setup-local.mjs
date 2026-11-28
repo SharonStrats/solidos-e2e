@@ -249,6 +249,7 @@ async function main() {
     log(`Opening seeded profile before authentication: ${profileUrl}#me`)
     await page.goto(`${profileUrl}#me`, { waitUntil: 'domcontentloaded' })
     log(`Profile page loaded before authentication: ${page.url()}`)
+    await page.waitForFunction(() => typeof window.SolidLogic?.authSession?.login === 'function')
     await page.evaluate(({ issuer, redirectUrl }) => window.SolidLogic.authSession.login(issuer, redirectUrl), {
       issuer: `${baseURL.replace(/\/$/, '')}/`,
       redirectUrl: profileUrl

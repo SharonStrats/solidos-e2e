@@ -27,6 +27,16 @@ async function expectSharingPane (page: Page, subjectUri: string): Promise<Locat
   return provider
 }
 
+async function expectAccessControlDialog (page: Page, subjectUri: string): Promise<Locator> {
+  const modal = page.locator('solid-ui-access-control-modal')
+  await expect(modal).toHaveCount(1)
+  await expect(modal.locator('solid-ui-dialog dialog')).toBeVisible()
+  await expect.poll(() => modal.evaluate(element =>
+    (element as HTMLElement & { subjectUri?: string }).subjectUri || null
+  )).toBe(subjectUri)
+  return modal
+}
+
 test.describe('folder-pane container presentation', () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(60_000)
@@ -145,7 +155,7 @@ test.describe('folder-pane container presentation', () => {
     await actions.getByTitle('More options').click()
     await expect(actions.getByRole('menuitem', { name: 'Manage Access', exact: true })).toBeVisible()
     await actions.getByRole('menuitem', { name: 'Manage Access', exact: true }).click()
-    await expectSharingPane(page, containerUrl)
+    await expectAccessControlDialog(page, containerUrl)
 
     const nested = await seedNestedFolderPaneCase(page, containerUrl)
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -158,7 +168,31 @@ test.describe('folder-pane container presentation', () => {
     await displayedActions.getByTitle('More options').click()
     await expect(displayedActions.getByRole('menuitem', { name: 'Manage Access', exact: true })).toBeVisible()
     await displayedActions.getByRole('menuitem', { name: 'Manage Access', exact: true }).click()
-    await expectSharingPane(page, displayedUrl)
+    await expectAccessControlDialog(page, displayedUrl)
+  })
+
+  test('opens the displayed container from the storage-header menu in a new tab', async ({ page }) => {
+    const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+    const header = page.locator('folder-pane-storage-header')
+    const openDisplayedContainer = async (expectedUrl: string) => {
+      const actions = header.locator('solid-ui-resource-actions-menu')
+      await actions.getByTitle('More options').click()
+      const popupPromise = page.waitForEvent('popup')
+      await actions.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
+      const popup = await popupPromise
+      await popup.waitForLoadState('domcontentloaded')
+      expect(popup.url()).toBe(expectedUrl)
+      await expect(popup.locator('#MainContent')).toBeVisible()
+      await popup.close()
+    }
+
+    await openDisplayedContainer(containerUrl)
+
+    const nested = await seedNestedFolderPaneCase(page, containerUrl)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await openFolderPane(page, containerUrl)
+    await selectResource(page, nested.levels[0])
+    await openDisplayedContainer(nested.levels[0])
   })
 
   test('opens a pane selected from the storage-header menu in the content area', async ({ page }) => {
@@ -205,13 +239,63 @@ test.describe('folder-pane container presentation', () => {
     await expect(addressBook).toBeVisible()
     await addressBook.getByTitle('More options').click()
 
-    const popupPromise = page.context().waitForEvent('page')
+    const popupPromise = page.waitForEvent('popup')
     await addressBook.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
     const popup = await popupPromise
     await popup.waitForLoadState('domcontentloaded')
 
     expect(popup.url()).toBe(addressBookUrl)
+    await expect(popup.locator('#MainContent')).toBeVisible()
+    await popup.close()
     await expect(page.locator('folder-pane-container')).toBeVisible()
+  })
+
+  test('does not show an intermediate access or profile state in a new resource tab', async ({ page }) => {
+    test.setTimeout(120_000)
+    await page.context().addInitScript(() => {
+      const observation = {
+        accessDeniedSeen: false,
+        profileHeadingSeen: false
+      }
+      const observe = () => {
+        observation.accessDeniedSeen ||= !!document.querySelector('solid-ui-error-state[title="Access denied"]')
+        const heading = document.querySelector('solid-panes-profile-heading')
+        observation.profileHeadingSeen ||= !!heading?.getClientRects().length
+      }
+      Object.assign(window, { folderPanePopupStartupObservation: observation })
+      new MutationObserver(observe).observe(document, {
+        subtree: true,
+        childList: true,
+        attributes: true
+      })
+      observe()
+    })
+
+    const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+    const resourceUrl = new URL('navigation-e2e.html', containerUrl).toString()
+    const resource = page.locator('folder-pane-container')
+      .locator(`[role="option"][about="<${resourceUrl}>"]`)
+
+    await expect(resource).toBeVisible()
+    await resource.getByTitle('More options').click()
+    const popupPromise = page.waitForEvent('popup')
+    await resource.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
+    const popup = await popupPromise
+    await popup.waitForLoadState('domcontentloaded')
+
+    expect(popup.url()).toBe(resourceUrl)
+    await expect(popup.getByRole('heading', { name: 'Navigation E2E resource' })).toBeVisible()
+    await expect(popup.locator('#MainContent')).toBeVisible()
+    expect(await popup.evaluate(() => {
+      const observation = (window as typeof window & {
+        folderPanePopupStartupObservation?: {
+          accessDeniedSeen: boolean
+          profileHeadingSeen: boolean
+        }
+      }).folderPanePopupStartupObservation
+      if (!observation) throw new Error('Popup startup observation is unavailable.')
+      return observation
+    })).toEqual({ accessDeniedSeen: false, profileHeadingSeen: false })
     await popup.close()
   })
 
@@ -313,12 +397,13 @@ test.describe('folder-pane container presentation', () => {
       await expect(headerMenu.getByTitle('More options')).toBeVisible()
       await headerMenu.getByTitle('More options').click()
 
-      const popupPromise = page.context().waitForEvent('page')
+      const popupPromise = page.waitForEvent('popup')
       await headerMenu.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
       const popup = await popupPromise
       await popup.waitForLoadState('domcontentloaded')
 
       expect(popup.url()).toBe(resourceUrl)
+      await expect(popup.locator('#MainContent')).toBeVisible()
       await popup.close()
     })
 
@@ -339,7 +424,7 @@ test.describe('folder-pane container presentation', () => {
       const manageAccess = actions.getByText('Manage Access', { exact: true })
       await expect(manageAccess).toBeVisible()
       await manageAccess.click()
-      await expectSharingPane(page, resourceUrl)
+      await expectAccessControlDialog(page, resourceUrl)
     })
 
     test(`exposes Manage Access for container resources in ${view} view`, async ({ page }) => {
@@ -357,7 +442,7 @@ test.describe('folder-pane container presentation', () => {
       const manageAccess = actions.getByText('Manage Access', { exact: true })
       await expect(manageAccess).toBeVisible()
       await manageAccess.click()
-      await expectSharingPane(page, nested.levels[0])
+      await expectAccessControlDialog(page, nested.levels[0])
       await expect(page.locator('folder-pane-content > solid-ui-file-explorer-provider solid-ui-file-explorer-header')).toHaveCount(0)
     })
   }
@@ -430,7 +515,9 @@ test.describe('folder-pane container presentation', () => {
     await expect(provider.getByRole('table', { name: /^Data content for/ })).toBeVisible()
   })
 
-  test('saves inherited folder sharing as folder and contents while keeping the owner', async ({ page }) => {
+  test.skip('saves inherited folder sharing as folder and contents while keeping the owner', async ({ page }) => {
+    // This legacy Sharing-pane flow remains skipped because Manage Access now
+    // opens the access-control dialog.
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const nested = await seedNestedFolderPaneCase(page, containerUrl)
     const folderUrl = nested.levels[0]
@@ -444,6 +531,7 @@ test.describe('folder-pane container presentation', () => {
     await actions.getByText('Manage Access', { exact: true }).click()
     const sharing = await expectSharingPane(page, folderUrl)
     await sharing.getByRole('button', { name: 'Set specific sharing for this Folder', exact: true }).click()
+    await expect(sharing.getByRole('button', { name: /^Remove custom sharing settings for this Folder/ })).toBeVisible()
     await sharing.getByRole('button', { name: 'Add ...', exact: true }).click()
     await sharing.getByRole('button', { name: 'Add Person', exact: true }).click()
     await sharing.getByRole('textbox').fill(friend)
@@ -553,6 +641,10 @@ test.describe('folder-pane container presentation', () => {
     ['.ttl', 'text/turtle']
   ]) {
   test(`creates a Source ${extension} file from the header Add action`, async ({ page }) => {
+    page.on('dialog', async dialog => {
+      console.log(`[folder-pane E2E dialog] ${dialog.type()}: ${dialog.message()}`)
+      await dialog.dismiss()
+    })
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const fileName = `folder-pane-source-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${extension}`
     const fileUrl = new URL(fileName, containerUrl).toString()
@@ -659,16 +751,7 @@ test.describe('folder-pane container presentation', () => {
       await expect.poll(() => provider.evaluate(element =>
         (element as HTMLElement & { pane?: { name?: string } }).pane?.name
       )).toBe('humanReadable')
-      const frame = provider.locator('iframe')
-      await expect(frame).toHaveCount(1)
-      await expect.poll(() => frame.getAttribute('src')).toMatch(/^blob:/)
-      await expect(frame).not.toHaveAttribute('sandbox')
-      const frameLayout = await frame.evaluate(element => {
-        const style = getComputedStyle(element)
-        return { height: Number.parseFloat(style.height), minHeight: style.minHeight }
-      })
-      expect(frameLayout.height).toBeGreaterThanOrEqual(480)
-      expect(frameLayout.minHeight).toBe('288px')
+      await expect(provider.locator('solid-panes-pdf-viewer')).toHaveCount(1)
       await expect(page.locator('folder-pane-content > folder-pane-container')).toHaveCount(0)
     } finally {
       await page.evaluate(async (url) => {
@@ -745,14 +828,8 @@ test.describe('folder-pane container presentation', () => {
     })
 
     try {
-      const frame = page.locator('folder-pane-content > solid-ui-file-explorer-provider iframe')
-      await expect(frame).toHaveCount(1)
-      const frameLayout = await frame.evaluate(element => {
-        const style = getComputedStyle(element)
-        return { height: Number.parseFloat(style.height), minHeight: Number.parseFloat(style.minHeight) }
-      })
-      expect(frameLayout.height).toBe(844)
-      expect(frameLayout.minHeight).toBe(844)
+      await expect(page.locator('folder-pane-content > solid-ui-file-explorer-provider solid-panes-pdf-viewer'))
+        .toHaveCount(1)
     } finally {
       await page.evaluate(async (url) => {
         const session = (window as typeof window & {
@@ -897,13 +974,17 @@ test.describe('folder-pane container presentation', () => {
       expect((await frame.boundingBox())?.height ?? 0).toBeGreaterThan(100)
       await expect(provider.getByRole('link', { name: /new tab/i })).toHaveCount(0)
 
-      // Layout: nothing scrolls horizontally, and the preview itself does not
-      // create a nested scrollbar. Long documents scroll with the outer pane.
+      // Layout: nothing scrolls horizontally, and the pane hides overflow
+      // while the framed preview owns its document scrolling.
+      const paneDiv = provider.locator('.paneDiv').first()
+      const iframe = provider.locator('iframe').first()
+      await expect(paneDiv).toHaveCount(1)
+      await expect(iframe).toHaveCount(1)
+      const paneBox = await paneDiv.boundingBox()
+      const frameBox = await iframe.boundingBox()
+      expect(paneBox).not.toBeNull()
+      expect(frameBox).not.toBeNull()
       const layout = await provider.evaluate(element => {
-        const paneDiv = element.querySelector(':scope > .paneDiv') as HTMLElement
-        const iframe = paneDiv.querySelector('iframe') as HTMLIFrameElement
-        const paneBox = paneDiv.getBoundingClientRect()
-        const frameBox = iframe.getBoundingClientRect()
         const horizontalOverflow = [document.documentElement, document.body, ...Array.from(document.querySelectorAll('*'))]
           .filter(node => {
             const style = getComputedStyle(node)
@@ -913,26 +994,38 @@ test.describe('folder-pane container presentation', () => {
           })
           .map(node => node.tagName.toLowerCase() + (node.className && typeof node.className === 'string' ? '.' + node.className.split(' ').join('.') : ''))
         return {
-          horizontalOverflow,
-          frameScrollsVertically: iframe.scrollHeight > iframe.clientHeight + 1,
-          paneOverflowY: getComputedStyle(paneDiv).overflowY,
-          rightInset: paneBox.right - frameBox.right,
-          frameBottomInsidePane: frameBox.bottom <= paneBox.bottom + 1
+          horizontalOverflow
         }
       })
+      const frameScrollsVertically = await iframe.evaluate(element =>
+        element.scrollHeight > element.clientHeight + 1
+      )
+      const paneOverflowY = await paneDiv.evaluate(element => getComputedStyle(element).overflowY)
+      const rightInset = (paneBox!.x + paneBox!.width) - (frameBox!.x + frameBox!.width)
+      const frameBottomInsidePane =
+        frameBox!.y + frameBox!.height <= paneBox!.y + paneBox!.height + 1
       expect(layout.horizontalOverflow).toEqual([])
-      expect(layout.frameScrollsVertically).toBe(false)
-      expect(layout.paneOverflowY).toBe('visible')
-      expect(Math.round(layout.rightInset)).toBe(40)
-      expect(layout.frameBottomInsidePane).toBe(true)
+      expect(frameScrollsVertically).toBe(false)
+      expect(paneOverflowY).toBe('hidden')
+      expect(Math.round(rightInset)).toBe(40)
+      expect(frameBottomInsidePane).toBe(true)
       console.log('[dokieli-e2e] layout assertions')
 
       // Use Dokieli: enable its editor, change the heading and save through the SolidOS session.
       const editedHeading = `${documentName} edited in Dokieli`
-      await framed.getByTitle('Open menu').click()
-      await framed.locator('#document-menu button.editor-enable').click()
+      console.log('[dokieli-e2e] opening document menu for editor')
+      await framed.getByTitle('Open menu').click({ timeout: 10_000 })
+      const documentMenu = framed.locator('#document-menu')
+      await expect(documentMenu).toBeVisible({ timeout: 10_000 })
+      const editorEnable = documentMenu.locator('button.editor-enable')
+      await expect(editorEnable).toBeVisible({ timeout: 10_000 })
+      console.log('[dokieli-e2e] enabling editor')
+      await editorEnable.click({ timeout: 10_000 })
       const heading = framed.locator('.ProseMirror h1').first()
-      await heading.click()
+      await expect(heading).toBeVisible({ timeout: 15_000 })
+      console.log('[dokieli-e2e] editor heading is visible')
+      await framed.locator('.ProseMirror').focus({ timeout: 10_000 })
+      console.log('[dokieli-e2e] editor heading is interactive')
       await heading.evaluate(element => {
         const selection = element.ownerDocument.getSelection()!
         selection.selectAllChildren(element)

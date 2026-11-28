@@ -90,7 +90,9 @@ test.describe('folder-pane sidebar layout and resizing', () => {
     const content = page.locator('.folder-pane-content-column')
     await expect(shell).toHaveAttribute('data-sidebar-collapsed', 'true')
     await expect(page.locator('button.folder-pane-sidebar-toggle'))
-      .toHaveAccessibleName('Expand navigation')
+      .toHaveAttribute('aria-label', 'Expand navigation')
+    await expect(page.locator('button.folder-pane-sidebar-toggle')).toBeHidden()
+    await expect(page.locator('folder-pane-sidebar')).toBeHidden()
     await expect.poll(() => content.evaluate(element => element.getBoundingClientRect().width))
       .toBeGreaterThan(0)
     await expect.poll(() => page.evaluate(() => {

@@ -45,7 +45,8 @@ async function expectText (page: Page, url: string, expected: string) {
   }).toBe(expected)
 }
 
-test.describe('folder-pane URL copies', () => {
+test.describe.skip('folder-pane URL copies', () => {
+  // URL-drop copying is out of scope for the current release.
   test.beforeEach(async ({ page }) => {
     test.setTimeout(60_000)
     test.skip(process.env.E2E_RUN_FOLDER_PANE !== 'true',

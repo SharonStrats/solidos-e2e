@@ -18,7 +18,7 @@ export type SearchFolderPaneCase = {
 
 export type SlideshowFolderPaneCase = {
   containerUrl: string
-  imageUrls: [string, string]
+  imageUrls: string[]
 }
 
 export type MobileFolderPaneCase = {
@@ -128,14 +128,14 @@ export async function seedSearchFolderPaneCase (
 
 export async function seedSlideshowFolderPaneCase (
   page: Page,
-  containerUrl: string
+  containerUrl: string,
+  imageCount: 1 | 2 = 2
 ): Promise<SlideshowFolderPaneCase> {
   const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const slideshowContainer = await createContainer(page, containerUrl, `slideshow-${runId}`)
-  const imageUrls = [
-    new URL('slide-1.svg', slideshowContainer).toString(),
-    new URL('slide-2.svg', slideshowContainer).toString()
-  ] as [string, string]
+  const imageUrls = Array.from({ length: imageCount }, (_, index) =>
+    new URL(`slide-${index + 1}.svg`, slideshowContainer).toString()
+  )
 
   await Promise.all(imageUrls.map((imageUrl, index) =>
     putResource(

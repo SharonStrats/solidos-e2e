@@ -5,6 +5,9 @@ import { authenticateProfileOwner } from '../../fixtures/authenticate-owner.js'
 import { openFolderPane } from '../../fixtures/open-folder-pane.js'
 
 test.describe('folder-pane resource selection', () => {
+  // Each test includes a real OIDC login and authenticated fixture writes.
+  test.setTimeout(120_000)
+
   test('keeps breadcrumb labels and parent navigation correct through nested folders', async ({ page }) => {
     test.skip(
       process.env.E2E_RUN_FOLDER_PANE !== 'true',
@@ -22,18 +25,19 @@ test.describe('folder-pane resource selection', () => {
 
     const header = page.locator('folder-pane-storage-header')
     const breadcrumbs = header.locator('nav[aria-label="Storage breadcrumb"]')
-    await expect(breadcrumbs.getByRole('button', { name: 'Home' })).toHaveCount(0)
-    await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText('Home')
+    const rootLabel = new URL(containerUrl).pathname.split('/').filter(Boolean).at(-1)!
+    await expect(breadcrumbs.getByRole('button', { name: rootLabel })).toHaveCount(0)
+    await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(rootLabel)
 
     for (const [index, levelUrl] of nested.levels.entries()) {
       await page.locator(`folder-pane-container li[role="option"][about="<${levelUrl}>"]`).click()
 
-      const expectedLabels = ['Home', ...nested.levels.slice(0, index + 1).map(url =>
+      const expectedLabels = [rootLabel, ...nested.levels.slice(0, index + 1).map(url =>
         new URL(url).pathname.split('/').filter(Boolean).at(-1) || url
       )]
       await expect(breadcrumbs.locator('li')).toHaveCount(expectedLabels.length)
       await expect.poll(() => breadcrumbs.locator('li').evaluateAll(items =>
-        items.map(item => item.textContent?.replace(/\s*\/\s*$/, '').trim())
+        items.map(item => item.textContent?.replace(/^\s*\/\s*|\s*\/\s*$/g, '').trim())
       )).toEqual(expectedLabels)
       await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(expectedLabels.at(-1)!)
     }
@@ -43,8 +47,8 @@ test.describe('folder-pane resource selection', () => {
     await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(parentLabel)
     await expect(page.locator(`folder-pane-container li[role="option"][about="<${nested.levels[2]}>"]`)).toHaveCount(1)
 
-    await breadcrumbs.getByRole('button', { name: 'Home', exact: true }).click()
-    await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText('Home')
+    await breadcrumbs.getByRole('button', { name: rootLabel, exact: true }).click()
+    await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(rootLabel)
     await expect(page.locator(`folder-pane-container li[role="option"][about="<${nested.levels[0]}>"]`)).toHaveCount(1)
   })
 
@@ -86,13 +90,9 @@ test.describe('folder-pane resource selection', () => {
 
       // The about URI is the resource identity exposed by folder-pane, rather than
       // a presentation label which can change with localization.
-      const matchingResource = page.locator('folder-pane-container li[role="option"]')
-        .evaluateAll((items, resourceUrl) => items.findIndex((item) =>
-          item.getAttribute('about') === `<${resourceUrl}>`
-        ), resourceCase.resourceUrl)
-      const resourceIndex = await matchingResource
-      expect(resourceIndex, `Resource is not listed in ${containerUrl}: ${resourceCase.resourceUrl}`).toBeGreaterThanOrEqual(0)
-      await page.locator('folder-pane-container li[role="option"]').nth(resourceIndex).click()
+      const resource = page.locator(`folder-pane-container li[role="option"][about="<${resourceCase.resourceUrl}>"]`)
+      await expect(resource, `Resource is not listed in ${containerUrl}: ${resourceCase.resourceUrl}`).toBeVisible()
+      await resource.click()
 
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
       await expect(provider, `Expected ${resourceCase.paneName} for ${resourceCase.resourceUrl}`).toHaveCount(1)
@@ -186,7 +186,7 @@ test.describe('folder-pane resource selection', () => {
     await expect.poll(async () => readAuthenticatedResource(page, sourceCase.resourceUrl))
       .toContain('export const seeded = false')
     await expect(editor.locator('.sourcePaneSaveButton')).toHaveCount(0)
-    await expect(provider.locator('.sourcePaneStatusMessage')).toHaveText('Source saved.')
+    await expect(content).toHaveAttribute('contenteditable', 'false')
     await expect(provider.locator('solid-ui-error-state')).toHaveCount(0)
 
   })
@@ -229,7 +229,8 @@ test.describe('folder-pane resource selection', () => {
     await expect(editor.locator('.cm-content')).toContainText('export const seeded = true')
     await expect(sourcePane).toHaveAttribute('role', 'region')
     await expect(sourcePane).toHaveAttribute('aria-label', `Source pane for ${sourceCase.resourceUrl}`)
-    await expect(editor.locator('section')).toHaveAttribute('aria-busy', 'false')
+    await expect(editor.getByRole('region', { name: `Source editor for ${sourceCase.resourceUrl}`, exact: true }))
+      .toHaveAttribute('aria-busy', 'false')
     await expect(editor.locator('.cm-content')).toHaveAttribute(
       'aria-label',
       `Source editor for ${sourceCase.resourceUrl}`
@@ -307,9 +308,10 @@ test.describe('folder-pane resource selection', () => {
     await content.pressSequentially('export const seeded = afterReopen\n')
     await editor.locator('.sourcePaneSaveButton').click()
     await expect(editor.locator('.sourcePaneSaveButton')).toHaveCount(0)
-    await expect.poll(() => editor.evaluate(element =>
-      (element.shadowRoot?.activeElement as HTMLElement | null)?.classList.contains('cm-content') ?? false
-    )).toBe(true)
+    await expect(content).toHaveAttribute('contenteditable', 'false')
+    await expect(content).toContainText('export const seeded = afterReopen')
+    await expect.poll(() => readAuthenticatedResource(page, sourceCase.resourceUrl))
+      .toContain('export const seeded = afterReopen')
 
     await provider.getByTitle('Back').click()
     await expect(page.locator('folder-pane-content > folder-pane-container')).toHaveCount(1)
@@ -323,6 +325,15 @@ test.describe('folder-pane resource selection', () => {
     )
     await expect(reopenedEditor.locator('.cm-content')).toContainText('export const seeded = afterReopen')
     await expect(reopenedEditor.locator('.cm-content')).not.toContainText('export const seeded = true')
+    await expect(reopenedEditor.locator('.cm-content')).toHaveAttribute('contenteditable', 'false')
+
+    await headerMenu.getByTitle('More options').click()
+    await headerMenu.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+    await expect(reopenedEditor.locator('.sourcePaneSaveButton')).toBeVisible()
+    await expect(reopenedEditor.locator('.cm-content')).toHaveAttribute('contenteditable', 'true')
+    await expect(reopenedEditor.locator('.cm-content')).toContainText('export const seeded = afterReopen')
+    await reopenedEditor.locator('.sourcePaneCancelButton').click()
+    await expect(reopenedEditor.locator('.cm-content')).toHaveAttribute('contenteditable', 'false')
   })
 })
 

@@ -26,16 +26,18 @@
       const roles = {
         'No Access': [],
         Viewer: ['Read'],
-        Poster: ['Read', 'Append'],
-        Submitter: ['Append'],
+        Admin: ['Read', 'Control'],
+        Commenter: ['Read', 'Append'],
+        Appender: ['Append'],
         Editor: ['Read', 'Write'],
         Owner: ['Read', 'Write', 'Control']
       }
       const publicRoles = {
         'No Access': [],
         Viewer: ['Read'],
-        Poster: ['Read', 'Append'],
-        Submitter: ['Append']
+        Admin: ['Read', 'Control'],
+        Commenter: ['Read', 'Append'],
+        Appender: ['Append']
       }
       const subjects = (grant) => [
         ...grant.agent.map(iri => ({ type: 'agent', iri })),
@@ -123,23 +125,43 @@
       }
 
       function applyChange (change, containerScope = 'file', isContainerTarget = false) {
+        const selectedScope = change.scope || containerScope
         const mode = change.subject.type === 'agentClass' &&
           change.subject.iri === 'http://xmlns.com/foaf/0.1/Agent'
           ? publicRoles[change.role] || []
           : roles[change.role] || []
+        const resource = `${location.origin}/shared-folder/`
+        const scopeForGrant = (grant) => {
+          const hasAccessTo = (grant.accessTo || []).includes(resource)
+          const hasDefault = (grant.default || []).includes(resource)
+          return hasAccessTo
+            ? hasDefault ? 'folder+contents' : 'folder'
+            : 'contents'
+        }
         const index = accessGrants.findIndex(grant =>
-          subjects(grant).some(subject => subject.type === change.subject.type && subject.iri === change.subject.iri))
+          subjects(grant).some(subject => subject.type === change.subject.type && subject.iri === change.subject.iri) &&
+          (!isContainerTarget || scopeForGrant(grant) === (change.previousScope || selectedScope)))
         if (mode.length === 0) {
           if (index >= 0) accessGrants = accessGrants.filter((_, grantIndex) => grantIndex !== index)
           return
         }
         if (index >= 0) {
-          accessGrants[index] = { ...accessGrants[index], mode }
+          const existing = accessGrants[index]
+          accessGrants[index] = {
+            ...existing,
+            mode,
+            ...(isContainerTarget
+              ? {
+                  accessTo: selectedScope === 'contents' ? [] : [`${location.origin}/shared-folder/`],
+                  default: selectedScope === 'folder' ? [] : [`${location.origin}/shared-folder/`]
+                }
+              : {})
+          }
         } else {
           const grant = subjectGrant(change.subject, mode)
-          if (isContainerTarget && inheritedContainer) {
-            if (containerScope !== 'contents') grant.accessTo = [`${location.origin}/shared-folder/`]
-            if (containerScope !== 'folder') grant.default = [`${location.origin}/shared-folder/`]
+          if (isContainerTarget) {
+            if (selectedScope !== 'contents') grant.accessTo = [`${location.origin}/shared-folder/`]
+            if (selectedScope !== 'folder') grant.default = [`${location.origin}/shared-folder/`]
           }
           // The legacy ACL writer coalesces subjects that receive the same
           // authorization. Keep that shape in the fixture so regressions do
@@ -166,7 +188,7 @@
 
       function openAccessControl (protectedTarget = false, containerTarget = false) {
         if (protectedTarget) accessGrants = protectedAccessGrants.map(grant => ({ ...grant }))
-        if (containerTarget) accessGrants = containerAuthorizations()
+        if (containerTarget && accessGrants.length === 0) accessGrants = containerAuthorizations()
         // Keep the native control as the dialog's focus return target. The
         // custom-element host itself is not focusable in every browser.
         const opener = document.querySelector(protectedTarget
@@ -189,7 +211,7 @@
         })
         if (containerTarget) {
           const resource = `${location.origin}/shared-folder/`
-          const authorizations = containerAuthorizations()
+          const authorizations = accessGrants
           setTimeout(() => {
             modal.accessContext = {
               resource,
@@ -218,15 +240,22 @@
           const changes = [
             ...modal.pendingAccessGrants.map(grant => ({
               subject: { type: grant.subjectType, iri: grant.subjectValue },
-              role: grant.role
+              role: grant.role,
+              scope: grant.scope
             })),
             ...modal.getGeneralAccessChanges(),
             ...modal.accessGrantDrafts
-              .filter(({ subjects, role, initialRole }) => subjects.length > 0 && role !== initialRole)
-              .flatMap(({ subjects, role }) =>
-              subjects.map(subject => ({ subject, role })))
+              .filter(({ subjects, role, initialRole, scope, initialScope }) =>
+              subjects.length > 0 && (role !== initialRole || scope !== initialScope))
+              .flatMap(({ subjects, role, scope, initialScope }) =>
+              subjects.map(subject => ({
+                subject,
+                role,
+                scope,
+                previousScope: initialScope !== scope ? initialScope : undefined
+              })))
           ]
-          const selectedScope = containerTarget
+          const defaultScope = containerTarget
             ? inheritedContainer ? containerScopes[0] : modal.getSelectedContainerScope()
             : 'file'
           let failedChange
@@ -234,7 +263,7 @@
             window.__accessControlFailNextGrant = false
             failedChange = changes.find(change => change.subject.type === 'agent')
             if (failedChange) {
-              changes.filter(change => change !== failedChange).forEach(change => applyChange(change, selectedScope, containerTarget))
+              changes.filter(change => change !== failedChange).forEach(change => applyChange(change, change.scope || defaultScope, containerTarget))
             }
           }
           if (!failedChange && protectedTarget) {
@@ -255,7 +284,7 @@
               modal.requestUpdate()
             }
           }
-          if (!failedChange) changes.forEach(change => applyChange(change, selectedScope, containerTarget))
+          if (!failedChange) changes.forEach(change => applyChange(change, change.scope || defaultScope, containerTarget))
           modal.accessGrants = accessGrants
           if (containerTarget && inheritedContainer && !failedChange) {
             window.__accessControlLastPatch = accessGrants.flatMap(grant => [

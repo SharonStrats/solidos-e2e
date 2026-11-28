@@ -99,7 +99,17 @@ function writeQuads (quads: Quad[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const writer = new Writer({ format: 'text/turtle' })
     writer.addQuads(quads)
-    writer.end((error, result) => error ? reject(error) : resolve(result))
+    writer.end((error, result) => {
+      if (error) {
+        reject(error)
+        return
+      }
+      if (result === undefined) {
+        reject(new Error('The RDF writer did not return Turtle output.'))
+        return
+      }
+      resolve(result)
+    })
   })
 }
 
@@ -223,14 +233,16 @@ async function openManageAccessForResource (page: import('@playwright/test').Pag
     await manageAccess.click()
   }
   await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toBeVisible()
+  await expect(page.locator('solid-ui-access-control-modal solid-ui-combobox input[role="combobox"]').first()).toBeEnabled()
 }
 
-const accessRoles = ['Viewer', 'Poster', 'Submitter', 'Owner', 'Editor'] as const
+const accessRoles = ['Viewer', 'Commenter', 'Appender', 'Owner', 'Admin', 'Editor'] as const
 const accessRoleModes: Record<typeof accessRoles[number], string[]> = {
   Viewer: [acl.read],
-  Poster: [acl.read, 'http://www.w3.org/ns/auth/acl#Append'],
-  Submitter: ['http://www.w3.org/ns/auth/acl#Append'],
+  Commenter: [acl.read, 'http://www.w3.org/ns/auth/acl#Append'],
+  Appender: ['http://www.w3.org/ns/auth/acl#Append'],
   Owner: [acl.read, acl.write, acl.control],
+  Admin: [acl.read, acl.control],
   Editor: [acl.read, acl.write]
 }
 
@@ -250,7 +262,6 @@ async function selectPublicRole (input: import('@playwright/test').Locator, role
 async function selectViewerGrant (page: import('@playwright/test').Page, role = 'Viewer'): Promise<void> {
   const inputs = page.locator('solid-ui-access-control-modal solid-ui-combobox input[role="combobox"]')
   await expect(inputs.first()).toBeVisible()
-  await selectRole(page.locator('solid-ui-access-control-modal solid-ui-combobox.access-role-select--top input'), role)
   await inputs.first().fill(viewerUser.webId)
   const principalOptions = page.locator('solid-ui-access-control-modal solid-ui-combobox.access-principal-combobox [role="option"]')
   await expect.poll(() => principalOptions.count(), {
@@ -260,6 +271,7 @@ async function selectViewerGrant (page: import('@playwright/test').Page, role = 
   await inputs.first().press('ArrowDown')
   await inputs.first().press('Enter')
   await expect(page.locator('solid-ui-access-control-modal .access-grants-pending-item')).toHaveCount(1)
+  await selectRole(page.locator('solid-ui-access-control-modal solid-ui-combobox.access-role-select--top input'), role)
 }
 
 async function assertAgentGrant (

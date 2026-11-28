@@ -107,7 +107,7 @@ test.describe('authenticated mashlib databrowser', () => {
       paneProvider.openPane(subject, 'humanReadable')
     }, seed.htmlUrl)
 
-    await expect(provider.locator('iframe[name="solidos-human-readable-preview"]')).toHaveCount(1)
+    await expect(provider.locator('iframe[name="solidos-iframe-preview"]')).toHaveCount(1)
   })
 
   test('renders an RDF object link with its first property', async ({ page }) => {
@@ -155,7 +155,7 @@ test.describe('authenticated mashlib databrowser', () => {
   test('renders Databrowser HTML in an isolated preview and mediates only the current document save', async ({ page }) => {
     await page.goto(seed.htmlUrl, { waitUntil: 'domcontentloaded' })
 
-    const preview = page.locator('iframe[name="solidos-human-readable-preview"]')
+    const preview = page.locator('iframe[name="solidos-iframe-preview"]')
     await expect(preview).toHaveCount(1)
     await expect(preview).toHaveAttribute(
       'sandbox',
@@ -181,7 +181,7 @@ test.describe('authenticated mashlib databrowser', () => {
     )
     await page.goto(fragmentUrl, { waitUntil: 'domcontentloaded' })
 
-    const preview = page.locator('iframe[name="solidos-human-readable-preview"]')
+    const preview = page.locator('iframe[name="solidos-iframe-preview"]')
     await expect(preview).toHaveAttribute('srcdoc', /solidos-preview-size/)
     const layout = await preview.evaluate(element => ({
       height: Number.parseFloat(getComputedStyle(element).height),
@@ -193,7 +193,7 @@ test.describe('authenticated mashlib databrowser', () => {
 
   test('uses the actual MIME type when cached metadata identifies a resource as non-HTML', async ({ page }) => {
     await page.goto(seed.mimeMismatchUrl, { waitUntil: 'domcontentloaded' })
-    const preview = page.locator('iframe[name="solidos-human-readable-preview"]')
+    const preview = page.locator('iframe[name="solidos-iframe-preview"]')
     await expect(preview).toHaveCount(0)
 
     await loginOwnerFromPage(page, seed.mimeMismatchUrl)

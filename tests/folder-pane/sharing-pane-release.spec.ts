@@ -3,8 +3,8 @@ import { authenticateProfileOwner } from '../../fixtures/authenticate-owner.js'
 import { openFolderPane } from '../../fixtures/open-folder-pane.js'
 import { createContainer } from '../../fixtures/folder-pane.js'
 
-// Temporary release verification for the Sharing-pane menu wiring.
-test.describe('Sharing pane release verification', () => {
+// Temporary release verification for the Manage Access menu wiring.
+test.describe('Manage Access release verification', () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(60_000)
     test.skip(
@@ -17,31 +17,33 @@ test.describe('Sharing pane release verification', () => {
     await openFolderPane(page, containerUrl!)
   })
 
-  test('opens Sharing from the storage-header three-dot menu for Home', async ({ page }) => {
+  test('opens Manage Access from the storage-header three-dot menu for Home', async ({ page }) => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const actions = page.locator('folder-pane-storage-header solid-ui-resource-actions-menu')
 
     await actions.getByTitle('More options').click()
     await actions.getByRole('menuitem', { name: 'Manage Access', exact: true }).click()
-    await expectSharingPane(page, containerUrl)
+    await expectAccessControlDialog(page, containerUrl)
   })
 
-  test('opens Sharing from grid and list resource menus for an indexed folder', async ({ page }) => {
+  test('opens Manage Access from grid and list resource menus for an indexed folder', async ({ page }) => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const indexedFolderUrl = await createIndexedFolder(page, containerUrl)
 
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
     await openResourceSharingMenu(page, indexedFolderUrl)
-    await expectSharingPane(page, indexedFolderUrl)
+    await expectAccessControlDialog(page, indexedFolderUrl)
+    await closeAccessControlDialog(page)
 
+    await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
     await page.locator('folder-pane-storage-header').getByRole('button', { name: 'List view' }).click()
     await openResourceSharingMenu(page, indexedFolderUrl)
-    await expectSharingPane(page, indexedFolderUrl)
+    await expectAccessControlDialog(page, indexedFolderUrl)
   })
 
-  test('opens Sharing from the shared file-explorer header control', async ({ page }) => {
+  test('opens Manage Access from the shared file-explorer header control', async ({ page }) => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const fileUrl = new URL(`sharing-pane-release-${Date.now()}.txt`, containerUrl).toString()
     await putTextResource(page, fileUrl)
@@ -55,7 +57,7 @@ test.describe('Sharing pane release verification', () => {
     const headerControls = provider.locator('solid-ui-file-explorer-header-controls')
     await expect(headerControls.getByTitle('Manage Access')).toBeVisible()
     await headerControls.getByTitle('Manage Access').click()
-    await expectSharingPane(page, fileUrl)
+    await expectAccessControlDialog(page, fileUrl)
   })
 })
 
@@ -67,15 +69,19 @@ async function openResourceSharingMenu (page: Parameters<typeof openFolderPane>[
   await actions.getByRole('menuitem', { name: 'Manage Access', exact: true }).click()
 }
 
-async function expectSharingPane (page: Parameters<typeof openFolderPane>[0], subjectUri: string) {
-  const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-  await expect(provider).toHaveCount(1)
-  await expect.poll(() => provider.evaluate(element =>
-    (element as HTMLElement & { pane?: { name?: string } }).pane?.name || null
-  )).toBe('sharing')
-  await expect.poll(() => provider.evaluate(element =>
+async function expectAccessControlDialog (page: Parameters<typeof openFolderPane>[0], subjectUri: string) {
+  const modal = page.locator('solid-ui-access-control-modal')
+  await expect(modal).toHaveCount(1)
+  await expect(modal.locator('solid-ui-dialog dialog')).toBeVisible()
+  await expect.poll(() => modal.evaluate(element =>
     (element as HTMLElement & { subjectUri?: string }).subjectUri || null
   )).toBe(subjectUri)
+}
+
+async function closeAccessControlDialog (page: Parameters<typeof openFolderPane>[0]) {
+  const modal = page.locator('solid-ui-access-control-modal')
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(modal.locator('solid-ui-dialog dialog')).toHaveCount(0)
 }
 
 async function createIndexedFolder (page: Parameters<typeof openFolderPane>[0], parentUrl: string) {
