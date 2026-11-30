@@ -255,7 +255,10 @@ async function selectRole (input: import('@playwright/test').Locator, role: stri
   await expect(input).toHaveValue(role === 'No Access' ? /^(No Access|Remove)$/ : role)
 }
 
-async function selectPublicRole (input: import('@playwright/test').Locator, role: 'No Access' | 'Viewer'): Promise<void> {
+async function selectPublicRole (
+  input: import('@playwright/test').Locator,
+  role: 'No Access' | 'Viewer' | 'Commenter' | 'Appender' | 'Editor'
+): Promise<void> {
   await selectRole(input, role)
 }
 
@@ -647,6 +650,59 @@ test.describe('server-side ACL authorization', () => {
       await dispose(page, resource)
     }
   })
+
+  for (const kind of ['file', 'folder'] as const) {
+    test(`persists public data-access roles without Control on a ${kind}`, async ({ page, request }) => {
+      const resource = kind === 'folder'
+        ? await makeFolderAndFile(page, 'public-roles')
+        : await makeFile(page, 'public-roles')
+      const target = resource.folderUrl ?? resource.fileUrl
+      try {
+        for (const role of ['Viewer', 'Commenter', 'Appender', 'Editor', 'No Access'] as const) {
+          await openManageAccessForResource(page, target, kind === 'folder')
+          const selector = page.locator('solid-ui-access-control-general-access .access-role-select--public')
+          await expect(selector.locator('solid-ui-combobox-option')).toHaveText([
+            'No Access', 'Viewer', 'Commenter', 'Appender', 'Editor'
+          ])
+          await selectPublicRole(selector.locator('input[role="combobox"]'), role)
+          await saveContainerScope(page, 'folder+contents')
+
+          const quads = await readAcl(page, resource.aclUrl)
+          const publicRules = quads.filter(item =>
+            item.predicate.value === aclAgentClass && item.object.value === foafAgent
+          ).map(item => item.subject)
+          const values = (predicate: string) => quads.filter(item =>
+            publicRules.some(subject => subject.equals(item.subject)) && item.predicate.value === predicate
+          ).map(item => item.object.value)
+          const expectedModes = role === 'No Access' ? [] : accessRoleModes[role]
+          expect([...new Set(values(acl.mode))].sort()).toEqual([...expectedModes].sort())
+          if (role === 'No Access') {
+            expect(publicRules).toEqual([])
+          } else {
+            expect(values(acl.accessTo)).toContain(target)
+            if (kind === 'folder') expect(values(aclDefault)).toContain(target)
+          }
+
+          const read = await request.get(resource.fileUrl)
+          if (expectedModes.includes(acl.read)) expect(read.status()).toBe(200)
+          else expect([401, 403]).toContain(read.status())
+          const write = await request.put(resource.fileUrl, {
+            headers: { 'content-type': 'text/plain' },
+            data: 'Public editor updated the E2E file'
+          })
+          if (role === 'Editor') expect(write.ok()).toBe(true)
+          else expect([401, 403]).toContain(write.status())
+
+          await openManageAccessForResource(page, target, kind === 'folder')
+          await expect(selector.locator('input[role="combobox"]')).toHaveValue(role)
+          await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
+          await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+        }
+      } finally {
+        await dispose(page, resource)
+      }
+    })
+  }
 
   test('allows unauthenticated public reads when a public Read grant is supported', async ({ page, request }) => {
     const resource = await makeFile(page, 'public')

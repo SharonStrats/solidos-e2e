@@ -35,9 +35,9 @@
       const publicRoles = {
         'No Access': [],
         Viewer: ['Read'],
-        Admin: ['Read', 'Control'],
         Commenter: ['Read', 'Append'],
-        Appender: ['Append']
+        Appender: ['Append'],
+        Editor: ['Read', 'Write']
       }
       const subjects = (grant) => [
         ...grant.agent.map(iri => ({ type: 'agent', iri })),

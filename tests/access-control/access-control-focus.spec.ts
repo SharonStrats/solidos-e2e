@@ -350,13 +350,12 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     }
   })
 
-  test('supports every authenticated-agent role and public grant/revoke', async ({ page }) => {
+  test('supports every authenticated-agent role', async ({ page }) => {
     await resetAcl(page)
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Open sharing settings' }).click()
     await expect(dialog(page)).toBeVisible()
     const generalRole = comboboxes(page).nth(-2)
-    const publicRole = comboboxes(page).nth(-1)
     for (const role of roles) {
       await selectRole(page, generalRole, role)
       await saveAndReadState(page)
@@ -365,17 +364,54 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
       await expect(comboboxes(page).nth(-2)).toHaveValue(role)
     }
 
-    await selectRole(page, comboboxes(page).nth(-1), 'Viewer')
-    const state = await saveAndReadState(page) as { grants: Array<{ agentClass: string[], mode: string[] }> }
-    expect(state.grants.find(grant => grant.agentClass.includes('http://xmlns.com/foaf/0.1/Agent'))?.mode)
-      .toEqual(['Read'])
-    await page.getByRole('button', { name: 'Open sharing settings' }).click()
-    await expect(dialog(page)).toBeVisible()
-
-    await selectRole(page, comboboxes(page).nth(-1), 'No Access')
-    const revoked = await saveAndReadState(page) as { grants: Array<{ agentClass: string[] }> }
-    expect(revoked.grants.some(grant => grant.agentClass.includes('http://xmlns.com/foaf/0.1/Agent'))).toBe(false)
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   })
+
+  for (const resource of ['file', 'folder'] as const) {
+    test(`supports all public roles except Owner/Admin on a ${resource}`, async ({ page }) => {
+      await resetAcl(page)
+      await page.keyboard.press('Escape')
+      const openButton = page.getByRole('button', {
+        name: resource === 'folder' ? 'Open folder sharing settings' : 'Open sharing settings',
+        exact: true
+      })
+      await openButton.click()
+      await expect(dialog(page)).toBeVisible()
+      const publicSelector = page.locator('solid-ui-access-control-general-access .access-role-select--public')
+      await expect(publicSelector.locator('solid-ui-combobox-option')).toHaveText([
+        'No Access', 'Viewer', 'Commenter', 'Appender', 'Editor'
+      ])
+
+      for (const { role, modes } of [
+        { role: 'Viewer', modes: ['Read'] },
+        { role: 'Commenter', modes: ['Append', 'Read'] },
+        { role: 'Appender', modes: ['Append'] },
+        { role: 'Editor', modes: ['Read', 'Write'] },
+        { role: 'No Access', modes: [] }
+      ]) {
+        await selectVisibleOption(page, publicSelector.locator('input[role="combobox"]'), role)
+        const state = await saveAndReadState(page) as {
+          grants: Array<{ agentClass: string[], mode: string[], accessTo?: string[], default?: string[] }>
+        }
+        const publicGrants = state.grants.filter(grant => grant.agentClass.includes('http://xmlns.com/foaf/0.1/Agent'))
+        if (role === 'No Access') {
+          expect(publicGrants).toEqual([])
+        } else {
+          expect(publicGrants).toHaveLength(1)
+          expect([...publicGrants[0].mode].sort()).toEqual(modes)
+          if (resource === 'folder') {
+            expect(publicGrants[0].accessTo).toEqual(['http://127.0.0.1:3101/shared-folder/'])
+            expect(publicGrants[0].default).toEqual(['http://127.0.0.1:3101/shared-folder/'])
+          }
+        }
+        await openButton.click()
+        await expect(dialog(page)).toBeVisible()
+        await expect(publicSelector.locator('input[role="combobox"]')).toHaveValue(role)
+        await expect(page.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+      }
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    })
+  }
 
   test('shows Advanced for containers and saves linked folder access by default', async ({ page }) => {
     await resetAcl(page)
