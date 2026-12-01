@@ -153,17 +153,12 @@ workflow remains valid for linking dependencies between the workspaces; run
 `npm install` in this E2E workspace afterward so its four direct links are
 present.
 
-The server-enforcement ACL suite exercises the real Manage Access UI and actual
-pod authorization rather than only dialog output or generated patches. It
-currently contains **9 sequential tests**: viewer read versus write on a file; the
-UI's default **Folder and contents** scope with container and child
-authorization; every supported role on a resource and on a container with
-default contents; grant editing/removal; replacement of contents access in a
-combined grant; preservation of an existing condition while editing; multiple
-principal and general-access changes; and anonymous public reads when
-supported. The live server suite does not exercise Folder-only or
-Contents-only scope selection. Those advanced-scope behaviors are covered by
-the focused dialog/UI suite with synthetic ACL data, not by pod enforcement.
+The server-enforcement ACL suite exercises the real Manage Access UI, stored
+ACL data and actual pod authorization. It covers file and container roles,
+folder-only, contents-only and combined scopes, changing and removing grants,
+public access, inherited and mixed conditional rows, and N3 and SPARQL Update
+patches. The condition scenarios verify that condition data is preserved;
+they do not prove that the server enforces every condition type.
 
 On desktop, the server suite opens a file through its **View** menu item and
 uses **Manage Access** in the file header. Containers use **Manage Access** in
@@ -174,8 +169,8 @@ a failure, rather than skipping the rest of a serial group. Actions and
 authenticated resource requests have a 15-second timeout; navigation has a
 30-second timeout. Each scenario retains its 180-second overall budget for
 multi-role checks. Cleanup failures are reported as additional test failures
-without replacing the original error. Traces are retained on failures, including
-local runs without retries, under `test-results/`.
+without replacing the original error. Set `E2E_CAPTURE_ARTIFACTS=true` to retain
+traces, screenshots and video on failures under `test-results/`.
 
 For the default `localhost:3100` run, if `.e2e-runtime.json` is absent, the
 runner provisions disposable owner and viewer accounts and pods, seeds the

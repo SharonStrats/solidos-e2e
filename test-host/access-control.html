@@ -107,6 +107,43 @@
       window.__setAccessControlScopes = (scopes) => { containerScopes = scopes }
       window.__setAccessControlInherited = (inherited) => { inheritedContainer = inherited }
       window.__accessControlFailNextGrant = false
+      window.__holdAccessControlTarget = () => {
+        const findModal = (root) => {
+          const direct = root.querySelector?.('solid-ui-access-control-modal')
+          if (direct) return direct
+          for (const element of root.querySelectorAll?.('*') || []) {
+            if (element.shadowRoot) {
+              const nested = findModal(element.shadowRoot)
+              if (nested) return nested
+            }
+          }
+          return undefined
+        }
+        const modal = findModal(document)
+        if (!modal) throw new Error('Access-control modal was not found')
+        const classify = solidLogicSingleton.acl.classifyAccessControlSubject
+        const queue = modal.queuePendingPrincipal
+        let resume
+        let pending
+        const gate = new Promise(resolve => { resume = resolve })
+        solidLogicSingleton.acl.classifyAccessControlSubject = async (...args) => {
+          await gate
+          return classify(...args)
+        }
+        modal.queuePendingPrincipal = (...args) => {
+          pending = queue.apply(modal, args)
+          return pending
+        }
+        window.__resumeAccessControlTarget = async () => {
+          resume()
+          try {
+            await pending
+          } finally {
+            solidLogicSingleton.acl.classifyAccessControlSubject = classify
+            modal.queuePendingPrincipal = queue
+          }
+        }
+      }
 
       function containerAuthorizations () {
         const resource = `${location.origin}/shared-folder/`
