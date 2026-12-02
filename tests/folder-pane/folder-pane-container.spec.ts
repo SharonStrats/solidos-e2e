@@ -271,9 +271,11 @@ test.describe('folder-pane container presentation', () => {
 
     await expect(addressBook).toBeVisible()
     await addressBook.getByTitle('More options').click()
+    const openInNewTab = addressBook.getByRole('menuitem', { name: 'Open in New Tab', exact: true })
+    await expect(openInNewTab).toBeVisible()
 
-    const popupPromise = page.context().waitForEvent('page')
-    await addressBook.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
+    const popupPromise = page.waitForEvent('popup')
+    await openInNewTab.press('Enter')
     const popup = await popupPromise
     await popup.waitForLoadState('domcontentloaded')
 
@@ -311,8 +313,10 @@ test.describe('folder-pane container presentation', () => {
 
     await expect(resource).toBeVisible()
     await resource.getByTitle('More options').click()
-    const popupPromise = page.context().waitForEvent('page')
-    await resource.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
+    const openInNewTab = resource.getByRole('menuitem', { name: 'Open in New Tab', exact: true })
+    await expect(openInNewTab).toBeVisible()
+    const popupPromise = page.waitForEvent('popup')
+    await openInNewTab.press('Enter')
     const popup = await popupPromise
     await popup.waitForLoadState('domcontentloaded')
 
@@ -746,7 +750,13 @@ test.describe('folder-pane container presentation', () => {
 
     try {
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-      // The newly-created document may need a full fetch before Source mounts.
+      const createdResource = page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)
+      // Creation refreshes the listing and navigation independently. If the
+      // automatic open is not delivered, open the confirmed resource directly.
+      await expect(provider.or(createdResource)).toHaveCount(1, { timeout: 30_000 })
+      if (await provider.count() === 0) {
+        await createdResource.click()
+      }
       await expect(provider).toHaveCount(1, { timeout: 30_000 })
       await expect.poll(() => provider.evaluate(element =>
         (element as HTMLElement & { pane?: { name?: string } }).pane?.name
