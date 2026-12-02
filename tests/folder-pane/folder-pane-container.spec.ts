@@ -211,6 +211,37 @@ test.describe('folder-pane container presentation', () => {
     )).toBe('source')
   })
 
+  test('does not multiply headers when switching source and contents repeatedly', async ({ page }) => {
+    const selectPane = async (
+      headerSelector: string,
+      label: RegExp
+    ) => {
+      const actions = page.locator(`${headerSelector} solid-ui-resource-actions-menu`)
+      await actions.getByTitle('More options').click()
+      await actions.getByRole('menuitem', { name: label }).click()
+    }
+
+    await selectPane('folder-pane-storage-header', /^Source$/)
+    await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
+    await expect(page.locator('folder-pane-storage-header .folder-pane-storage-header-view-controls'))
+      .toBeHidden()
+    await expect(page.locator('[role="region"][aria-label^="Source pane for "]')).toHaveCount(1)
+    await expect(page.locator('solid-ui-file-explorer-header')).toHaveCount(1)
+
+    await selectPane('solid-ui-file-explorer-header', /^Contents/)
+    await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
+    await expect(page.locator('folder-pane-storage-header .folder-pane-storage-header-view-controls'))
+      .toBeVisible()
+    await expect(page.locator('solid-ui-file-explorer-header')).toHaveCount(0)
+
+    await selectPane('folder-pane-storage-header', /^Source$/)
+    await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
+    await expect(page.locator('[role="region"][aria-label^="Source pane for "]')).toHaveCount(1)
+
+    await selectPane('solid-ui-file-explorer-header', /^Contents/)
+    await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
+  })
+
   test('shows a resource count and access status after opening its action menu', async ({ page }) => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const addressBookUrl = new URL('navigation-contacts/', containerUrl).toString()
