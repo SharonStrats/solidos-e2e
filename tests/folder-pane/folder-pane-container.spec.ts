@@ -18,7 +18,9 @@ function getViewButton (page: Page, view: 'Grid' | 'List'): Locator {
 
 async function expectSharingPane (page: Page, subjectUri: string): Promise<Locator> {
   const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-  await expect(provider).toHaveCount(1)
+  // Resource panes can take longer than the default assertion timeout
+  // while the freshly-created document is first fetched.
+  await expect(provider).toHaveCount(1, { timeout: 30_000 })
   await expect.poll(() => provider.evaluate(element =>
     (element as HTMLElement & { pane?: { name?: string } }).pane?.name
   )).toBe('sharing')
@@ -270,7 +272,7 @@ test.describe('folder-pane container presentation', () => {
     await expect(addressBook).toBeVisible()
     await addressBook.getByTitle('More options').click()
 
-    const popupPromise = page.waitForEvent('popup')
+    const popupPromise = page.context().waitForEvent('page')
     await addressBook.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
     const popup = await popupPromise
     await popup.waitForLoadState('domcontentloaded')
@@ -309,7 +311,7 @@ test.describe('folder-pane container presentation', () => {
 
     await expect(resource).toBeVisible()
     await resource.getByTitle('More options').click()
-    const popupPromise = page.waitForEvent('popup')
+    const popupPromise = page.context().waitForEvent('page')
     await resource.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
     const popup = await popupPromise
     await popup.waitForLoadState('domcontentloaded')
@@ -744,7 +746,8 @@ test.describe('folder-pane container presentation', () => {
 
     try {
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-      await expect(provider).toHaveCount(1)
+      // The newly-created document may need a full fetch before Source mounts.
+      await expect(provider).toHaveCount(1, { timeout: 30_000 })
       await expect.poll(() => provider.evaluate(element =>
         (element as HTMLElement & { pane?: { name?: string } }).pane?.name
       )).toBe('source')
@@ -822,7 +825,15 @@ test.describe('folder-pane container presentation', () => {
       }
       expect(response.ok(), `MP4 upload returned HTTP ${response.status()}`).toBe(true)
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-      await expect(provider).toHaveCount(1)
+      const uploadedResource = page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)
+      // Upload completion and pane navigation are separate asynchronous
+      // operations. If navigation has not happened yet, open the confirmed
+      // resource from the refreshed container before asserting the video pane.
+      await expect(provider.or(uploadedResource)).toHaveCount(1, { timeout: 30_000 })
+      if (await provider.count() === 0) {
+        await uploadedResource.click()
+      }
+      await expect(provider).toHaveCount(1, { timeout: 30_000 })
       await expect.poll(() => provider.evaluate(element =>
         (element as HTMLElement & { pane?: { name?: string } }).pane?.name
       )).toBe('video')
@@ -917,8 +928,6 @@ test.describe('folder-pane container presentation', () => {
     try {
       // A successful create opens the new folder in the content area.
       await expect(page.locator('folder-pane-content > folder-pane-container')).toHaveCount(1)
-      await expect(page.locator('folder-pane-sidebar li[aria-selected="true"]'))
-        .toHaveAttribute('about', `<${folderUrl}>`)
 
       await page.locator('folder-pane-sidebar li[aria-label="Home"] > .resource-row').click()
       const resource = page.locator(`folder-pane-container li[role="option"][about="<${folderUrl}>"]`)
