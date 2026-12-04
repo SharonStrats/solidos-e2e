@@ -60,6 +60,7 @@ function profileFixture(webId, issuer, podUrl) {
     solid:preferredObjectPronoun "Them";
     pim:storage <${podUrl}>;
     pim:preferencesFile <${preferencesUrl}>;
+    solid:publicTypeIndex <${new URL('settings/publicTypeIndex.ttl', podUrl)}>;
     solid:oidcIssuer <${issuer}/>.
 
 <#e2e-github>
@@ -244,6 +245,17 @@ async function main() {
     await writeFile(profileFile, `@prefix foaf: <http://xmlns.com/foaf/0.1/>.\n@prefix pim: <http://www.w3.org/ns/pim/space#>.\n@prefix schema: <http://schema.org/>.\n@prefix solid: <http://www.w3.org/ns/solid/terms#>.\n@prefix vcard: <http://www.w3.org/2006/vcard/ns#>.\n${profileFixture(webId, baseURL.replace(/\/$/, ''), podUrl)}`)
     await mkdir(resolve(viewerProfileFile, '..'), { recursive: true })
     await writeFile(viewerProfileFile, `@prefix foaf: <http://xmlns.com/foaf/0.1/>.\n@prefix pim: <http://www.w3.org/ns/pim/space#>.\n@prefix schema: <http://schema.org/>.\n@prefix solid: <http://www.w3.org/ns/solid/terms#>.\n@prefix vcard: <http://www.w3.org/2006/vcard/ns#>.\n${profileFixture(viewerWebId, baseURL.replace(/\/$/, ''), viewerPodUrl)}`)
+    for (const [name, id, url] of [[podName, webId, podUrl], [viewerPodName, viewerWebId, viewerPodUrl]]) {
+      const settings = resolve(pivotDataRoot, name, 'settings')
+      await mkdir(settings, { recursive: true })
+      await writeFile(resolve(settings, 'prefs.ttl'), [
+        '@prefix solid: <http://www.w3.org/ns/solid/terms#>.',
+        `<${id}> solid:publicTypeIndex <${new URL('settings/publicTypeIndex.ttl', url)}>;`,
+        `solid:privateTypeIndex <${new URL('settings/privateTypeIndex.ttl', url)}>.`
+      ].join('\n'))
+      await writeFile(resolve(settings, 'publicTypeIndex.ttl'), '@prefix solid: <http://www.w3.org/ns/solid/terms#>.\n<> a solid:TypeIndex, solid:ListedDocument.')
+      await writeFile(resolve(settings, 'privateTypeIndex.ttl'), '@prefix solid: <http://www.w3.org/ns/solid/terms#>.\n<> a solid:TypeIndex, solid:UnlistedDocument.')
+    }
     log(`Seeded profile fixture at ${profileFile}`)
 
     log(`Opening seeded profile before authentication: ${profileUrl}#me`)

@@ -8,7 +8,8 @@ const runtimeFile = resolve(process.env.E2E_RUNTIME_FILE || '.e2e-runtime.json')
 const environment = {
   ...process.env,
   E2E_RUN_ACCESS_CONTROL_SERVER: 'true',
-  E2E_BASE_URL: baseURL
+  E2E_BASE_URL: baseURL,
+  E2E_USE_LOCAL_RUNTIME: disposable ? 'true' : (process.env.E2E_USE_LOCAL_RUNTIME || 'false')
 }
 
 let exitCode = 1

@@ -34,6 +34,10 @@ type BrowserScopeAcl = Record<ScopePlanner, (
   modes: Array<'Read' | 'Write'>
 ) => Promise<unknown>> & { applyPlan: (plan: unknown) => Promise<unknown> }
 
+function mainAccessDialog (page: import('@playwright/test').Page) {
+  return page.locator('solid-ui-access-control-modal solid-ui-dialog dialog:not(.access-grants-general-info-dialog)')
+}
+
 async function seedScopeAcl (
   page: import('@playwright/test').Page,
   resource: ResourceCase,
@@ -99,6 +103,20 @@ function scopeRules (quads: Quad[], webId: string) {
   })
 }
 
+function classScopeRules (quads: Quad[], classIri: string) {
+  const subjects = quads.filter(item => item.predicate.value === aclAgentClass && item.object.value === classIri)
+    .map(item => item.subject)
+  return subjects.map(subject => {
+    const values = (predicate: string) => quads.filter(item =>
+      item.subject.equals(subject) && item.predicate.value === predicate).map(item => item.object.value).sort()
+    return {
+      accessTo: values(acl.accessTo),
+      defaults: values(aclDefault),
+      modes: values(acl.mode)
+    }
+  })
+}
+
 async function solidRequest (page: import('@playwright/test').Page, url: string, init: RequestInit = {}): Promise<SolidResponse> {
   return page.evaluate(async ({ url, init }) => {
     const session = (window as typeof window & {
@@ -143,6 +161,32 @@ async function patchResource (page: import('@playwright/test').Page, url: string
   expect(response.status, `Could not patch ${url}: ${response.body}`).toBeLessThan(300)
 }
 
+async function privateTypeIndexFromProfile (
+  page: import('@playwright/test').Page,
+  profileUrl: string,
+  webId: string
+): Promise<string> {
+  const response = await solidRequest(page, profileUrl)
+  expect(response.status, `Could not read profile ${profileUrl}: ${response.body}`).toBeLessThan(300)
+  const profileQuads = new Parser({ baseIRI: profileUrl }).parse(response.body)
+  const preferencesUrl = profileQuads.find(quad =>
+    quad.subject.value === webId &&
+    quad.predicate.value === 'http://www.w3.org/ns/pim/space#preferencesFile'
+  )?.object.value
+  expect(preferencesUrl, `Profile ${profileUrl} does not link to a preferences file`).toMatch(/^https?:\/\//)
+
+  const preferencesResponse = await solidRequest(page, preferencesUrl as string)
+  expect(preferencesResponse.status, `Could not read preferences ${preferencesUrl}: ${preferencesResponse.body}`)
+    .toBeLessThan(300)
+  const preferencesQuads = new Parser({ baseIRI: preferencesUrl as string }).parse(preferencesResponse.body)
+  const privateTypeIndex = preferencesQuads.find(quad =>
+    quad.subject.value === webId &&
+    quad.predicate.value === 'http://www.w3.org/ns/solid/terms#privateTypeIndex'
+  )?.object.value
+  expect(privateTypeIndex, `Preferences ${preferencesUrl} do not link to a private type index`).toMatch(/^https?:\/\//)
+  return privateTypeIndex as string
+}
+
 async function publicTypeIndexFromProfile (
   page: import('@playwright/test').Page,
   profileUrl: string,
@@ -150,8 +194,8 @@ async function publicTypeIndexFromProfile (
 ): Promise<string> {
   const response = await solidRequest(page, profileUrl)
   expect(response.status, `Could not read profile ${profileUrl}: ${response.body}`).toBeLessThan(300)
-  const quads = new Parser({ baseIRI: profileUrl }).parse(response.body)
-  const publicTypeIndex = quads.find(quad =>
+  const profileQuads = new Parser({ baseIRI: profileUrl }).parse(response.body)
+  const publicTypeIndex = profileQuads.find(quad =>
     quad.subject.value === webId &&
     quad.predicate.value === 'http://www.w3.org/ns/solid/terms#publicTypeIndex'
   )?.object.value
@@ -330,7 +374,7 @@ async function openManageAccessForResource (page: import('@playwright/test').Pag
     await expect(manageAccess).toBeVisible()
     await manageAccess.click()
   }
-  await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toBeVisible()
+  await expect(mainAccessDialog(page)).toBeVisible()
   await expect(page.locator('solid-ui-access-control-modal solid-ui-combobox input[role="combobox"]').first()).toBeEnabled()
 }
 
@@ -353,6 +397,15 @@ async function selectRole (input: import('@playwright/test').Locator, role: stri
   await expect(input).toHaveValue(role === 'No Access' ? /^(No Access|Remove)$/ : role)
 }
 
+async function selectAddedAccessRole (input: import('@playwright/test').Locator, role: string): Promise<void> {
+  await input.click()
+  await input.page().getByRole('option', {
+    name: role,
+    exact: true
+  }).click()
+  await expect(input).toHaveValue('No Access')
+}
+
 async function selectPublicRole (
   input: import('@playwright/test').Locator,
   role: 'No Access' | 'Viewer' | 'Commenter' | 'Appender' | 'Editor'
@@ -361,6 +414,15 @@ async function selectPublicRole (
 }
 
 async function selectScope (input: import('@playwright/test').Locator, scope: 'Folder Only' | 'Contents Only'): Promise<void> {
+  await input.click()
+  await input.page().getByRole('option', { name: scope, exact: true }).click()
+  await expect(input).toHaveValue(scope)
+}
+
+async function selectGeneralScope (
+  input: import('@playwright/test').Locator,
+  scope: 'Folder And Contents' | 'Folder Only' | 'Contents Only'
+): Promise<void> {
   await input.click()
   await input.page().getByRole('option', { name: scope, exact: true }).click()
   await expect(input).toHaveValue(scope)
@@ -445,7 +507,7 @@ async function saveContainerScope (
     )
   }
   await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-  await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toHaveCount(0)
+  await expect(mainAccessDialog(page)).toHaveCount(0)
 }
 
 async function assertViewerScope (
@@ -591,7 +653,7 @@ test.describe('server-side ACL authorization', () => {
       await expect(viewerRow).toHaveCount(1)
       await selectScope(viewerRow.locator('.access-scope-select input[role="combobox"]'), 'Contents Only')
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-      await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toHaveCount(0)
+      await expect(mainAccessDialog(page)).toHaveCount(0)
 
       await assertViewerAuthorization(page, viewerPage, resource, { folder: false, child: true })
       const rules = await readAcl(page, resource.aclUrl)
@@ -635,7 +697,7 @@ test.describe('server-side ACL authorization', () => {
       if (await currentAdvanced.getAttribute('aria-checked') === 'false') await currentAdvanced.click()
       await selectViewerGrant(page)
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-      await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toHaveCount(0)
+      await expect(mainAccessDialog(page)).toHaveCount(0)
 
       await assertViewerAuthorization(page, viewerPage, resource, { folder: true, child: true })
       await assertViewerScope(page, resource.aclUrl, resource.folderUrl!, 'folder+contents')
@@ -729,6 +791,236 @@ test.describe('server-side ACL authorization', () => {
     }
   })
 
+  for (const conditioned of [false, true]) {
+  test(`preserves swapped folder and contents scopes for one subject (conditioned: ${conditioned})`, async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'swap-independent-scopes')
+    const folderUrl = resource.folderUrl!
+    const shared = page.locator('solid-ui-access-control-shared-access')
+    const rowForScope = async (scope: 'folder' | 'contents') => {
+      const index = await shared.evaluate((node, { webId, scope }) => {
+        const entries = (node as HTMLElement & {
+          accessGrantViewModels: Array<{ subjects: Array<{ iri: string }>, initialScope?: string }>
+        }).accessGrantViewModels
+        return entries.findIndex(entry =>
+          entry.initialScope === scope && entry.subjects.some(subject => subject.iri === webId))
+      }, { webId: viewerUser.webId, scope })
+      expect(index, `Missing ${scope} row for the viewer`).toBeGreaterThanOrEqual(0)
+      return shared.locator('.access-grants-list li').nth(index)
+    }
+
+    try {
+      await seedScopeAcl(page, resource, `
+        <#viewer-folder> a acl:Authorization;
+          acl:accessTo <${folderUrl}>;
+          acl:agent <${viewerUser.webId}>;
+          acl:mode acl:Read${conditioned ? '; acl:condition <#folder-condition>' : ''}.
+        <#viewer-contents> a acl:Authorization;
+          acl:default <${folderUrl}>;
+          acl:agent <${viewerUser.webId}>;
+          acl:mode acl:Read, acl:Write${conditioned ? '; acl:condition <#contents-condition>' : ''}.
+        ${conditioned ? '<#folder-condition> acl:description "folder". <#contents-condition> acl:description "contents".' : ''}
+      `)
+      await openManageAccessForFolder(page, folderUrl)
+      const advanced = page.getByRole('switch', { name: 'Advanced', exact: true })
+      if (await advanced.getAttribute('aria-checked') === 'false') await advanced.click()
+
+      const folderRow = await rowForScope('folder')
+      await selectScope(folderRow.locator('.access-scope-select input[role="combobox"]'), 'Contents Only')
+      const contentsRow = await rowForScope('contents')
+      await selectScope(contentsRow.locator('.access-scope-select input[role="combobox"]'), 'Folder Only')
+      await saveContainerScope(page, 'folder+contents')
+
+      const rules = scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)
+      expect(rules).toHaveLength(2)
+      const folder = rules.find(rule => rule.accessTo.includes(folderUrl))
+      const contents = rules.find(rule => rule.defaults.includes(folderUrl))
+      expect(folder).toMatchObject({ accessTo: [folderUrl], defaults: [], modes: [acl.read, acl.write] })
+      expect(contents).toMatchObject({ accessTo: [], defaults: [folderUrl], modes: [acl.read] })
+      expect(folder?.conditions.map(condition => condition.value)).toEqual(conditioned ? [`${resource.aclUrl}#contents-condition`] : [])
+      expect(contents?.conditions.map(condition => condition.value)).toEqual(conditioned ? [`${resource.aclUrl}#folder-condition`] : [])
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+  }
+
+  test('leaves both scope rules unchanged when a swap patch is rejected', async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'rejected-scope-swap')
+    const folderUrl = resource.folderUrl!
+    const shared = page.locator('solid-ui-access-control-shared-access')
+    try {
+      await seedScopeAcl(page, resource, `
+        <#folder> a acl:Authorization; acl:accessTo <${folderUrl}>;
+          acl:agent <${viewerUser.webId}>; acl:mode acl:Read.
+        <#contents> a acl:Authorization; acl:default <${folderUrl}>;
+          acl:agent <${viewerUser.webId}>; acl:mode acl:Read, acl:Write.`)
+      const before = scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)
+      await openManageAccessForFolder(page, folderUrl)
+      const advanced = page.getByRole('switch', { name: 'Advanced', exact: true })
+      if (await advanced.getAttribute('aria-checked') === 'false') await advanced.click()
+      const rowIndex = async (initialScope: string) => shared.evaluate((node, { initialScope, webId }) => {
+        const entries = (node as HTMLElement & {
+          accessGrantViewModels: Array<{ initialScope?: string, subjects: Array<{ iri: string }> }>
+        }).accessGrantViewModels
+        return entries.findIndex(entry =>
+          entry.initialScope === initialScope && entry.subjects.some(subject => subject.iri === webId))
+      }, { initialScope, webId: viewerUser.webId })
+      const folderIndex = await rowIndex('folder')
+      expect(folderIndex).toBeGreaterThanOrEqual(0)
+      await selectScope(shared.locator('.access-grants-list li').nth(folderIndex).locator('.access-scope-select input'), 'Contents Only')
+      const contentsIndex = await rowIndex('contents')
+      expect(contentsIndex).toBeGreaterThanOrEqual(0)
+      await selectScope(shared.locator('.access-grants-list li').nth(contentsIndex).locator('.access-scope-select input'), 'Folder Only')
+      let patchAttempts = 0
+      await page.route(resource.aclUrl, async route => {
+        if (route.request().method() === 'PATCH') {
+          patchAttempts += 1
+          await route.fulfill({ status: 409, body: 'Swap rejected' })
+        } else await route.continue()
+      })
+      await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+      await expect(page.getByText('Some access changes could not be saved', { exact: true })).toBeVisible()
+      expect(patchAttempts).toBe(1)
+      expect(scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)).toEqual(before)
+      await expect(mainAccessDialog(page)).toBeVisible()
+    } finally {
+      await page.unroute(resource.aclUrl)
+      await dispose(page, resource)
+    }
+  })
+
+  test('blocks removing the last owner until an owner or admin is retained', async ({ page }) => {
+    const resource = await makeFile(page, 'owner-required')
+    try {
+      await seedScopeAcl(page, resource, '')
+      await openManageAccessForResource(page, resource.fileUrl, false)
+      const shared = page.locator('solid-ui-access-control-shared-access')
+      const ownerIndex = await shared.evaluate((node, webId) => {
+        const entries = (node as HTMLElement & {
+          accessGrantViewModels: Array<{ subjects: Array<{ iri: string }> }>
+        }).accessGrantViewModels
+        return entries.findIndex(entry => entry.subjects.some(subject => subject.iri === webId))
+      }, ownerUser.webId)
+      expect(ownerIndex, 'Missing owner row').toBeGreaterThanOrEqual(0)
+      const ownerRole = shared.locator('.access-grants-list li').nth(ownerIndex).locator('.access-grants-role input')
+      await selectRole(ownerRole, 'Viewer')
+
+      let patchAttempts = 0
+      await page.route(resource.aclUrl, async route => {
+        if (route.request().method() === 'PATCH') patchAttempts++
+        await route.continue()
+      })
+      await page.setViewportSize({ width: 375, height: 900 })
+      await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+      await expect(mainAccessDialog(page)).toBeVisible()
+      const saveErrors = page.locator('solid-ui-access-control-errors')
+      await expect(saveErrors).toContainText('Could not save changes')
+      await expect(saveErrors).not.toContainText('Owner')
+      await expect(saveErrors).toContainText('An owner or admin is required')
+      expect(patchAttempts).toBe(0)
+
+      await selectRole(ownerRole, 'Admin')
+      await expect(page.locator('solid-ui-access-control-errors')).not.toContainText('An owner or admin is required')
+      await selectRole(ownerRole, 'Owner')
+      await selectViewerGrant(page)
+      await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+      await expect(mainAccessDialog(page)).toHaveCount(0)
+      await assertAgentGrant(page, resource.aclUrl, resource.fileUrl, [acl.read])
+    } finally {
+      await page.unroute(resource.aclUrl)
+      await dispose(page, resource)
+    }
+  })
+
+  test('does not revoke the current owner before transferring Control', async ({ page, viewer }) => {
+    const resource = await makeFile(page, 'control-transfer')
+    const shared = page.locator('solid-ui-access-control-shared-access')
+    let viewerContext: import('@playwright/test').BrowserContext | undefined
+    let viewerPage: import('@playwright/test').Page | undefined
+    let controlTransferred = false
+
+    try {
+      await openManageAccessForResource(page, resource.fileUrl, false)
+      await selectViewerGrant(page, 'Owner')
+      const ownerIndex = await shared.evaluate((node, webId) => {
+        const entries = (node as HTMLElement & {
+          accessGrantViewModels: Array<{ subjects: Array<{ iri: string }> }>
+        }).accessGrantViewModels
+        return entries.findIndex(entry => entry.subjects.some(subject => subject.iri === webId))
+      }, ownerUser.webId)
+      expect(ownerIndex, 'Missing owner row').toBeGreaterThanOrEqual(0)
+      const ownerRow = shared.locator('.access-grants-list li').nth(ownerIndex)
+      await selectRole(ownerRow.locator('.access-grants-role input'), 'No Access')
+      await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+      await expect(mainAccessDialog(page)).toHaveCount(0)
+
+      const quads = await readAcl(page, resource.aclUrl)
+      const hasMode = (webId: string, mode: string) => quads.some(item =>
+        item.predicate.value === acl.agent &&
+        item.object.value === webId &&
+        quads.some(candidate =>
+          candidate.subject.equals(item.subject) &&
+          candidate.predicate.value === acl.mode &&
+          candidate.object.value === mode
+        )
+      )
+      expect(hasMode(viewerUser.webId, acl.control)).toBe(true)
+      expect(hasMode(ownerUser.webId, acl.control)).toBe(false)
+      controlTransferred = true
+    } finally {
+      if (controlTransferred) {
+        viewerContext = await page.context().browser()?.newContext()
+        if (viewerContext) {
+          viewerPage = await viewerContext.newPage()
+          await authenticateSolidUser(viewerPage, viewer)
+          await grant(viewerPage, resource.aclUrl, resource.fileUrl, ownerUser.webId, {
+            modes: [acl.read, acl.write, acl.control]
+          })
+          await dispose(page, resource)
+          await closeViewerContext(viewerContext)
+        }
+      } else {
+        await dispose(page, resource)
+      }
+    }
+  })
+
+  test('keeps the existing owner when the replacement Control grant is rejected', async ({ page }) => {
+    const resource = await makeFile(page, 'rejected-control-transfer')
+    const shared = page.locator('solid-ui-access-control-shared-access')
+    let patchAttempts = 0
+    try {
+      const before = scopeRules(await readAcl(page, resource.aclUrl), ownerUser.webId)
+      await openManageAccessForResource(page, resource.fileUrl, false)
+      await selectViewerGrant(page, 'Owner')
+      const ownerIndex = await shared.evaluate((node, webId) => {
+        const entries = (node as HTMLElement & {
+          accessGrantViewModels: Array<{ subjects: Array<{ iri: string }> }>
+        }).accessGrantViewModels
+        return entries.findIndex(entry => entry.subjects.some(subject => subject.iri === webId))
+      }, ownerUser.webId)
+      expect(ownerIndex, 'Missing owner row').toBeGreaterThanOrEqual(0)
+      await selectRole(shared.locator('.access-grants-list li').nth(ownerIndex).locator('.access-grants-role input'), 'No Access')
+      await page.route(resource.aclUrl, async route => {
+        if (route.request().method() === 'PATCH') {
+          patchAttempts += 1
+          await route.fulfill({ status: 403, body: 'Replacement Control grant rejected' })
+        } else {
+          await route.continue()
+        }
+      })
+      await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+      await expect(page.getByText('Some access changes could not be saved', { exact: true })).toBeVisible()
+      expect(patchAttempts).toBe(1)
+      expect(scopeRules(await readAcl(page, resource.aclUrl), ownerUser.webId)).toEqual(before)
+      expect(scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)).toEqual([])
+      await expect(mainAccessDialog(page)).toBeVisible()
+    } finally {
+      await page.unroute(resource.aclUrl)
+      await dispose(page, resource)
+    }
+  })
+
   test('covers every supported role on a regular resource', async ({ page, viewer }) => {
     const viewerContext = await page.context().browser()?.newContext()
     if (!viewerContext) throw new Error('Could not create a viewer browser context.')
@@ -816,7 +1108,7 @@ test.describe('server-side ACL authorization', () => {
             .first()
           await selectRole(viewerRow.locator('solid-ui-combobox input[role="combobox"]'), 'Editor')
           await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-          await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toHaveCount(0)
+          await expect(mainAccessDialog(page)).toHaveCount(0)
           await assertAgentGrant(page, resource.aclUrl, resource.folderUrl ?? resource.fileUrl, accessRoleModes.Editor, resource.folderUrl)
           expect((await solidRequest(viewerPage, resource.fileUrl)).status).toBe(200)
           const editorWrite = await solidRequest(viewerPage, resource.fileUrl, {
@@ -833,7 +1125,7 @@ test.describe('server-side ACL authorization', () => {
             .first()
           await selectRole(updatedViewerRow.locator('solid-ui-combobox input[role="combobox"]'), 'No Access')
           await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-          await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toHaveCount(0)
+          await expect(mainAccessDialog(page)).toHaveCount(0)
           await assertNoAgentGrant(page, resource.aclUrl, resource.folderUrl ?? resource.fileUrl)
           for (const url of [resource.folderUrl, resource.fileUrl].filter((value): value is string => Boolean(value))) {
             expect([401, 403], `Viewer can still read ${url} after revocation`).toContain(
@@ -874,7 +1166,7 @@ test.describe('server-side ACL authorization', () => {
       const viewerRow = page.locator('solid-ui-access-control-modal .access-grants-list li').last()
       await selectRole(viewerRow.locator('solid-ui-combobox input[role="combobox"]'), 'Viewer')
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-      await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toHaveCount(0)
+      await expect(mainAccessDialog(page)).toHaveCount(0)
       await assertAgentGrant(page, aclUrl, folderUrl, accessRoleModes.Viewer, folderUrl)
       const quads = await readAcl(page, aclUrl)
       const viewerSubjects = new Set(quads
@@ -1117,7 +1409,7 @@ test.describe('server-side ACL authorization', () => {
       const viewerRow = page.locator('solid-ui-access-control-modal .access-grants-list li').last()
       await selectRole(viewerRow.locator('solid-ui-combobox input[role="combobox"]'), 'Viewer')
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-      await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toHaveCount(0)
+      await expect(mainAccessDialog(page)).toHaveCount(0)
 
       const quads = await readAcl(page, child.aclUrl)
       const viewerSubjects = new Set(quads
@@ -1238,7 +1530,7 @@ test.describe('server-side ACL authorization', () => {
         await expect(page.getByText('Some access changes could not be saved', { exact: true })).toBeVisible()
         expect(writes).toEqual(failure === 'planning' ? [] : ['PATCH'])
         expect(scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)).toEqual(before)
-        await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toBeVisible()
+        await expect(mainAccessDialog(page)).toBeVisible()
         await page.getByRole('button', { name: 'Cancel', exact: true }).click()
       } finally {
         await page.unroute(resource.aclUrl)
@@ -1255,7 +1547,7 @@ test.describe('server-side ACL authorization', () => {
       await selectRole(page.locator('solid-ui-access-control-modal .access-role-select--authenticated input'), 'Viewer')
       await selectPublicRole(page.locator('solid-ui-access-control-modal .access-role-select--public input'), 'Viewer')
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-      await expect(page.locator('solid-ui-access-control-modal solid-ui-dialog dialog')).toHaveCount(0)
+      await expect(mainAccessDialog(page)).toHaveCount(0)
 
       await assertAgentGrant(page, resource.aclUrl, resource.fileUrl, accessRoleModes.Editor)
       const quads = await readAcl(page, resource.aclUrl)
@@ -1278,6 +1570,116 @@ test.describe('server-side ACL authorization', () => {
           candidate.object.value === resource.fileUrl
         )
       )).toBe(true)
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+
+  test('saves combined and split advanced General Access scopes', async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'general-access-scopes')
+    const folder = resource.folderUrl!
+    try {
+      await openManageAccessForFolder(page, folder)
+      const general = page.locator('solid-ui-access-control-general-access')
+      await selectRole(general.locator('.access-role-select--authenticated input').first(), 'Editor')
+      await selectPublicRole(general.locator('.access-role-select--public input').first(), 'Viewer')
+      await saveContainerScope(page)
+
+      let quads = await readAcl(page, resource.aclUrl)
+      expect(classScopeRules(quads, authenticatedAgent)).toEqual([{
+        accessTo: [folder],
+        defaults: [folder],
+        modes: [acl.read, acl.write]
+      }])
+      expect(classScopeRules(quads, foafAgent)).toEqual([{
+        accessTo: [folder],
+        defaults: [folder],
+        modes: [acl.read]
+      }])
+
+      await openManageAccessForFolder(page, folder)
+      await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+      await expect(general.locator('.access-scope-select')).toHaveCount(2)
+      const authenticatedRow = general.locator('.access-grants-general-share').nth(0)
+      const publicRow = general.locator('.access-grants-general-share').nth(1)
+      await selectScope(authenticatedRow.locator('.access-scope-select').nth(0).locator('input'), 'Folder Only')
+      await selectScope(authenticatedRow.locator('.access-scope-select').nth(1).locator('input'), 'Contents Only')
+      await selectScope(publicRow.locator('.access-scope-select').nth(0).locator('input'), 'Contents Only')
+      await selectRole(authenticatedRow.locator('.access-role-select--authenticated input').nth(0), 'Viewer')
+      await selectRole(authenticatedRow.locator('.access-role-select--authenticated input').nth(1), 'Editor')
+      await selectPublicRole(publicRow.locator('.access-role-select--public input').nth(0), 'Viewer')
+      await selectPublicRole(publicRow.locator('.access-role-select--public input').nth(1), 'Editor')
+      await saveContainerScope(page)
+
+      quads = await readAcl(page, resource.aclUrl)
+      const authenticatedRules = classScopeRules(quads, authenticatedAgent)
+      const publicRules = classScopeRules(quads, foafAgent)
+      expect(authenticatedRules).toHaveLength(2)
+      expect(publicRules).toHaveLength(2)
+      expect(authenticatedRules).toEqual(expect.arrayContaining([
+        { accessTo: [folder], defaults: [], modes: [acl.read] },
+        { accessTo: [], defaults: [folder], modes: [acl.read, acl.write] }
+      ]))
+      expect(publicRules).toEqual(expect.arrayContaining([
+        { accessTo: [folder], defaults: [], modes: [acl.read, acl.write] },
+        { accessTo: [], defaults: [folder], modes: [acl.read] }
+      ]))
+
+      await openManageAccessForFolder(page, folder)
+      await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+      await expect(general.locator('.access-scope-select')).toHaveCount(4)
+      await selectGeneralScope(general.locator('.access-scope-select input').first(), 'Folder And Contents')
+      await expect(general.locator('.access-scope-select')).toHaveCount(3)
+      await selectGeneralScope(general.locator('.access-scope-select input').nth(1), 'Folder And Contents')
+      await expect(general.locator('.access-scope-select')).toHaveCount(2)
+      await saveContainerScope(page)
+
+      quads = await readAcl(page, resource.aclUrl)
+      for (const [rules, modes] of [
+        [classScopeRules(quads, authenticatedAgent), [acl.read]],
+        [classScopeRules(quads, foafAgent), [acl.read, acl.write]]
+      ] as const) {
+        expect(rules.flatMap(rule => rule.accessTo)).toEqual([folder])
+        expect(rules.flatMap(rule => rule.defaults)).toEqual([folder])
+        for (const rule of rules) expect(rule.modes).toEqual(modes)
+      }
+
+      await openManageAccessForFolder(page, folder)
+      await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+      await expect(general.locator('.access-scope-select input')).toHaveCount(2)
+      await expect(general.locator('.access-scope-select input').nth(0)).toHaveValue('Folder And Contents')
+      await expect(general.locator('.access-scope-select input').nth(1)).toHaveValue('Folder And Contents')
+      await selectScope(general.locator('.access-scope-select input').first(), 'Folder Only')
+      await expect(general.locator('.access-role-select--authenticated input').nth(1)).toHaveValue('No Access')
+      await saveContainerScope(page)
+
+      quads = await readAcl(page, resource.aclUrl)
+      const afterRevoke = classScopeRules(quads, authenticatedAgent)
+      expect(afterRevoke.flatMap(rule => rule.accessTo)).toEqual([folder])
+      expect(afterRevoke.flatMap(rule => rule.defaults)).toEqual([])
+      expect(afterRevoke.filter(rule => rule.accessTo.includes(folder)).map(rule => rule.modes)).toEqual([[acl.read]])
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+
+  test('resets custom file sharing to inherited permissions', async ({ page }) => {
+    const resource = await makeFile(page, 'reset-sharing')
+    try {
+      await seedScopeAcl(page, resource, `
+        <#viewer> a acl:Authorization;
+          acl:accessTo <${resource.fileUrl}>;
+          acl:agent <${viewerUser.webId}>;
+          acl:mode acl:Read.
+      `)
+
+      await openManageAccessForResource(page, resource.fileUrl, false)
+      await expect(page.getByText('This resource has explicitly defined sharing permissions.')).toBeVisible()
+      await page.getByRole('button', { name: 'Reset sharing' }).click()
+
+      await expect(page.getByText(/Permissions on this resource come from/)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Reset sharing' })).toHaveCount(0)
+      await expect(assertNoAgentGrant(page, resource.aclUrl, resource.fileUrl)).resolves.toBeUndefined()
     } finally {
       await dispose(page, resource)
     }
@@ -1343,17 +1745,25 @@ test.describe('server-side ACL authorization', () => {
     const suffix = Date.now()
     const friendProfile = new URL(`e2e-friend-${suffix}.ttl`, runtime.podUrl).toString()
     const contactProfile = new URL(`e2e-contact-${suffix}.ttl`, runtime.podUrl).toString()
+    const contactCard = new URL(`e2e-contact-card-${suffix}.ttl`, runtime.podUrl).toString()
+    const publicContactCard = new URL(`e2e-public-contact-card-${suffix}.ttl`, runtime.podUrl).toString()
     const friendWebId = `${friendProfile}#me`
     const contactWebId = `${contactProfile}#me`
+    const publicContactWebId = `${publicContactCard}#me`
     const profileUrl = runtime.profileUrl
+    const privateTypeIndex = await privateTypeIndexFromProfile(page, profileUrl, runtime.webId)
     const publicTypeIndex = await publicTypeIndexFromProfile(page, profileUrl, runtime.webId)
     const addressBook = new URL(`e2e-address-book-${suffix}.ttl`, runtime.podUrl).toString()
     const peopleIndex = new URL(`e2e-people-${suffix}.ttl`, runtime.podUrl).toString()
+    const publicAddressBook = new URL(`e2e-public-address-book-${suffix}.ttl`, runtime.podUrl).toString()
+    const publicPeopleIndex = new URL(`e2e-public-people-${suffix}.ttl`, runtime.podUrl).toString()
     const groupsIndex = new URL(`e2e-groups-${suffix}.ttl`, runtime.podUrl).toString()
     const groupDocument = new URL(`e2e-group-${suffix}.ttl`, runtime.podUrl).toString()
-    const registration = `${publicTypeIndex}#e2e-registration-${suffix}`
+    const registration = `${privateTypeIndex}#e2e-registration-${suffix}`
+    const publicRegistration = `${publicTypeIndex}#e2e-registration-${suffix}`
     const friendName = 'E2E Directory Friend'
     const contactName = 'E2E Directory Contact'
+    const publicContactName = 'E2E Public Directory Contact'
     const groupName = 'E2E Directory Group'
     const modal = page.locator('solid-ui-access-control-modal')
 
@@ -1372,6 +1782,26 @@ test.describe('server-side ACL authorization', () => {
           foaf:name "${contactName}";
           vcard:fn "${contactName}".
       `, 'text/turtle')
+      await createResource(page, runtime.podUrl, `e2e-contact-card-${suffix}.ttl`, `
+        @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+        @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
+        <#this> vcard:inAddressBook <${addressBook}#this>;
+          vcard:fn "${contactName}";
+          vcard:url [
+            rdf:type vcard:WebID;
+            vcard:value "${contactWebId}"
+          ].
+      `, 'text/turtle')
+      await createResource(page, runtime.podUrl, `e2e-public-contact-card-${suffix}.ttl`, `
+        @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+        @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
+        <#me> vcard:inAddressBook <${publicAddressBook}#this>;
+          vcard:fn "${publicContactName}";
+          vcard:url [
+            rdf:type vcard:WebID;
+            vcard:value "${publicContactWebId}"
+          ].
+      `, 'text/turtle')
       await createResource(page, runtime.podUrl, `e2e-address-book-${suffix}.ttl`, `
         @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
         <#this> a vcard:AddressBook;
@@ -1381,12 +1811,18 @@ test.describe('server-side ACL authorization', () => {
       await createResource(page, runtime.podUrl, `e2e-people-${suffix}.ttl`, `
         @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
         @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
-        <#contact> vcard:inAddressBook <${addressBook}#this>;
-          vcard:fn "${contactName}";
-          vcard:url [
-            a vcard:WebID;
-            vcard:value "${contactWebId}"
-          ].
+        <${contactCard}#this> vcard:inAddressBook <${addressBook}#this>;
+          vcard:fn "${contactName}".
+      `, 'text/turtle')
+      await createResource(page, runtime.podUrl, `e2e-public-address-book-${suffix}.ttl`, `
+        @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
+        <#this> a vcard:AddressBook;
+          vcard:nameEmailIndex <${publicPeopleIndex}>.
+      `, 'text/turtle')
+      await createResource(page, runtime.podUrl, `e2e-public-people-${suffix}.ttl`, `
+        @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
+        <${publicContactCard}#me> vcard:inAddressBook <${publicAddressBook}#this>;
+          vcard:fn "${publicContactName}".
       `, 'text/turtle')
       await createResource(page, runtime.podUrl, `e2e-groups-${suffix}.ttl`, `
         @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
@@ -1397,11 +1833,18 @@ test.describe('server-side ACL authorization', () => {
         <#this> a vcard:Group;
           vcard:fn "${groupName}".
       `, 'text/turtle')
-      await patchResource(page, publicTypeIndex, `
+      await patchResource(page, privateTypeIndex, `
         INSERT DATA {
           <${registration}> a <http://www.w3.org/ns/solid/terms#TypeRegistration>;
             <http://www.w3.org/ns/solid/terms#forClass> <http://www.w3.org/2006/vcard/ns#AddressBook>;
             <http://www.w3.org/ns/solid/terms#instance> <${addressBook}#this> .
+        }
+      `)
+      await patchResource(page, publicTypeIndex, `
+        INSERT DATA {
+          <${publicRegistration}> a <http://www.w3.org/ns/solid/terms#TypeRegistration>;
+            <http://www.w3.org/ns/solid/terms#forClass> <http://www.w3.org/2006/vcard/ns#AddressBook>;
+            <http://www.w3.org/ns/solid/terms#instance> <${publicAddressBook}#this> .
         }
       `)
       await patchResource(page, profileUrl, `
@@ -1414,7 +1857,6 @@ test.describe('server-side ACL authorization', () => {
           <${friendWebId}> <http://www.w3.org/2006/vcard/ns#fn> "${friendName}" .
         }
       `)
-
       await page.reload({ waitUntil: 'domcontentloaded' })
       await openManageAccessForResource(page, resource.fileUrl, false)
       const input = modal.locator('solid-ui-combobox.access-principal-combobox input[role="combobox"]')
@@ -1422,12 +1864,14 @@ test.describe('server-side ACL authorization', () => {
       const expectedSubjects = [
         { query: friendName, label: friendName, subjectValue: friendWebId, subjectType: 'agent', predicate: acl.agent },
         { query: contactName, label: contactName, subjectValue: contactWebId, subjectType: 'agent', predicate: acl.agent },
+        { query: publicContactName, label: publicContactName, subjectValue: publicContactWebId, subjectType: 'agent', predicate: acl.agent },
         { query: groupName, label: groupName, subjectValue: `${groupDocument}#this`, subjectType: 'agentGroup', predicate: aclAgentGroup }
       ] as const
       for (const { query, label: expectedLabel, subjectValue, subjectType } of expectedSubjects) {
+        await input.click()
         await input.fill(query)
         const option = options.filter({ hasText: expectedLabel }).first()
-        await expect(option, `Expected directory result for ${expectedLabel}`).toBeVisible()
+        await expect(option, `Expected directory result for ${expectedLabel}`).toBeVisible({ timeout: 10_000 })
         await option.click()
         await expect.poll(() => modal.evaluate((node, expected) =>
           (node as HTMLElement & {
@@ -1436,9 +1880,9 @@ test.describe('server-side ACL authorization', () => {
             grant.subjectValue === expected.subjectValue && grant.subjectType === expected.subjectType),
         { subjectValue, subjectType })).toBe(true)
       }
-      await selectRole(modal.locator('solid-ui-combobox.access-role-select--top input'), 'Viewer')
+      await selectAddedAccessRole(modal.locator('solid-ui-combobox.access-role-select--top input'), 'Viewer')
       await modal.getByRole('button', { name: 'Save Changes', exact: true }).click()
-      await expect(modal.locator('solid-ui-dialog dialog')).toHaveCount(0)
+      await expect(modal.locator('solid-ui-dialog dialog:not(.access-grants-general-info-dialog)')).toHaveCount(0)
 
       const quads = await readAcl(page, resource.aclUrl)
       for (const { subjectValue, subjectType, predicate } of expectedSubjects) {
@@ -1452,14 +1896,14 @@ test.describe('server-side ACL authorization', () => {
       }
     } finally {
       await dispose(page, resource)
-      for (const url of [addressBook, peopleIndex, groupsIndex, groupDocument, friendProfile, contactProfile]) {
+      for (const url of [addressBook, peopleIndex, publicAddressBook, publicPeopleIndex, groupsIndex, groupDocument, friendProfile, contactProfile, contactCard, publicContactCard]) {
         await cleanup(`Could not delete directory fixture ${url}`, async () => {
           const response = await solidRequest(page, url, { method: 'DELETE' })
           expect([200, 204, 205, 404], response.body).toContain(response.status)
         })
       }
       await cleanup('Could not remove directory fixture links', async () => {
-        await patchResource(page, publicTypeIndex, `
+        await patchResource(page, privateTypeIndex, `
           DELETE DATA {
             <${registration}> a <http://www.w3.org/ns/solid/terms#TypeRegistration>;
               <http://www.w3.org/ns/solid/terms#forClass> <http://www.w3.org/2006/vcard/ns#AddressBook>;
@@ -1507,7 +1951,7 @@ test.describe('server-side ACL authorization', () => {
       try {
         for (const role of ['Viewer', 'Commenter', 'Appender', 'Editor', 'No Access'] as const) {
           await openManageAccessForResource(page, target, kind === 'folder')
-          const selector = page.locator('solid-ui-access-control-general-access .access-role-select--public')
+          const selector = page.locator('solid-ui-access-control-general-access .access-role-select--public').first()
           await expect(selector.locator('solid-ui-combobox-option')).toHaveText([
             'No Access', 'Viewer', 'Commenter', 'Appender', 'Editor'
           ])
@@ -1544,7 +1988,7 @@ test.describe('server-side ACL authorization', () => {
           else expect([401, 403]).toContain(write.status())
 
           await openManageAccessForResource(page, target, kind === 'folder')
-          await expect(selector.locator('input[role="combobox"]')).toHaveValue(role)
+          await expect(selector.locator('input[role="combobox"]:visible').first()).toHaveValue(role)
           await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
           await page.getByRole('button', { name: 'Cancel', exact: true }).click()
         }
