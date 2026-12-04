@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const accessControlEnabled = process.env.E2E_RUN_ACCESS_CONTROL === 'true'
@@ -111,6 +112,7 @@ async function resetAcl (page: Page) {
 
 async function openFolderAccess (page: Page) {
   await page.getByRole('button', { name: 'Open folder sharing settings', exact: true }).click()
+  await expect(dialog(page)).toBeVisible()
   await expect.poll(() => page.evaluate(() =>
     (window as typeof window & { __accessControlFolderReady: boolean }).__accessControlFolderReady
   )).toBe(true)
@@ -178,6 +180,58 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await page.getByRole('button', { name: 'Open sharing settings' }).click()
     await expect(dialog(page)).toBeVisible()
     await expect(comboboxes(page).first()).toBeEnabled()
+  })
+
+  for (const viewport of [
+    { name: 'desktop', width: 1280, height: 900 },
+    { name: 'mobile', width: 375, height: 900 }
+  ]) {
+    for (const advanced of [false, true]) {
+      test(`passes axe checks on ${viewport.name} with Advanced ${advanced ? 'on' : 'off'}`, async ({ page }) => {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height })
+        await page.keyboard.press('Escape')
+        await resetAcl(page)
+        await openFolderAccess(page)
+        if (advanced) await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+        await expect(page.getByRole('switch', { name: 'Advanced', exact: true }))
+          .toHaveAttribute('aria-checked', String(advanced))
+
+        const results = await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+          .analyze()
+        const namedButtons = results.passes.find(result => result.id === 'button-name')
+        expect(namedButtons?.nodes.some(node => node.html.includes('More information about Anyone logged in'))).toBe(true)
+        expect(results.violations).toEqual([])
+      })
+    }
+  }
+
+  test('exposes accessible names, roles, and values for the dialog controls', async ({ page }) => {
+    await page.keyboard.press('Escape')
+    await resetAcl(page)
+    await openFolderAccess(page)
+    const accessDialog = dialog(page)
+
+    await expect(accessDialog).toHaveAccessibleName('Manage Access of "shared folder"')
+    await expect(accessDialog.getByRole('heading', { name: 'Manage Access of "shared folder"' })).toHaveCount(1)
+    await expect(page.getByRole('region', { name: 'Add access' })).toHaveCount(1)
+    await expect(page.getByRole('region', { name: 'Shared with' })).toHaveCount(1)
+    await expect(page.getByRole('region', { name: 'General Access' })).toHaveCount(1)
+
+    await expect(page.getByRole('switch', { name: 'Advanced', exact: true }))
+      .toHaveAttribute('aria-checked', 'false')
+    await expect(comboboxes(page).nth(0)).toHaveAccessibleName('Add person, group or software agent URL.')
+    await expect(comboboxes(page).nth(1)).toHaveAccessibleName('Access role for added people')
+    await expect(comboboxes(page).nth(2)).toHaveAccessibleName('Search access grants')
+    await expect(comboboxes(page).nth(-2)).toHaveAccessibleName('Access role for logged-in users')
+    await expect(comboboxes(page).nth(-1)).toHaveAccessibleName('Access role for anyone with the link')
+
+    await expect(page.getByRole('button', { name: 'Copy Link' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'More information about Anyone logged in' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'More information about Anyone with the Link' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'Reset sharing' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   })
 
   test('keeps the complete keyboard flow visible and operable', async ({ page }) => {
@@ -279,6 +333,62 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
 
     await expect(dialog(page)).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Open sharing settings' })).toBeFocused()
+  })
+
+  test('keeps folder grant tab order usable after Advanced split and merge', async ({ page }) => {
+    await resetAcl(page)
+    await page.keyboard.press('Escape')
+    await openFolderAccess(page)
+
+    const advanced = page.getByRole('switch', { name: 'Advanced', exact: true })
+    await advanced.focus()
+    await advanced.press('Enter')
+    await expect(advanced).toHaveAttribute('aria-checked', 'true')
+
+    await addSubject(page, subjectCases[0], 'Viewer')
+    await addSubject(page, subjectCases[0], 'Editor')
+
+    const rows = page.locator('solid-ui-access-control-shared-access .access-grants-list li')
+      .filter({ hasText: 'E2E Agent' })
+    const splitControls = rows.locator('solid-ui-combobox input[role="combobox"]')
+    await expect(splitControls).toHaveCount(4)
+
+    await page.getByRole('combobox', { name: 'Search access grants' }).focus()
+    const splitControlCount = await splitControls.count()
+    const splitFocused = new Set<number>()
+    for (let step = 0; step < 12 && splitFocused.size < splitControlCount; step++) {
+      await page.keyboard.press('Tab')
+      for (let index = 0; index < splitControlCount; index++) {
+        if (await splitControls.nth(index).evaluate(node => node.matches(':focus'))) {
+          splitFocused.add(index)
+          await expectVisibleKeyboardFocus(splitControls.nth(index))
+        }
+      }
+    }
+    expect([...splitFocused].sort()).toEqual([...Array(splitControlCount).keys()])
+
+    await advanced.focus()
+    await advanced.press('Enter')
+    const confirmation = page.locator('solid-ui-advanced-sharing-exit-confirmation')
+    await expect(confirmation.locator('dialog')).toBeVisible()
+    await confirmation.getByRole('button', { name: 'Save Changes', exact: true }).press('Enter')
+    await expect(advanced).toHaveAttribute('aria-checked', 'false')
+    const collapsedControls = rows.locator('solid-ui-combobox input[role="combobox"]')
+    await expect(collapsedControls).toHaveCount(4)
+
+    await page.getByRole('combobox', { name: 'Search access grants' }).focus()
+    const collapsedControlCount = await collapsedControls.count()
+    const collapsedFocused = new Set<number>()
+    for (let step = 0; step < 12 && collapsedFocused.size < collapsedControlCount; step++) {
+      await page.keyboard.press('Tab')
+      for (let index = 0; index < collapsedControlCount; index++) {
+        if (await collapsedControls.nth(index).evaluate(node => node.matches(':focus'))) {
+          collapsedFocused.add(index)
+          await expectVisibleKeyboardFocus(collapsedControls.nth(index))
+        }
+      }
+    }
+    expect([...collapsedFocused].sort()).toEqual([...Array(collapsedControlCount).keys()])
   })
 
   test('saves access for a non-container resource with file scope', async ({ page }) => {
@@ -409,7 +519,24 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
       await expect(infoDialog).toContainText(index === 0
         ? 'Users must sign in to SolidOS to access this shared item using the link.'
         : 'The selected role applies to anyone on the internet with the link.')
-      await infoDialog.getByRole('button', { name: 'Close information', exact: true }).click()
+      const infoClose = infoDialog.getByRole('button', { name: 'Close information', exact: true })
+      await expect(infoClose).toBeFocused()
+      const infoBounds = await infoDialog.evaluate(dialog => {
+        const bounds = dialog.getBoundingClientRect()
+        return {
+          top: bounds.top,
+          right: bounds.right,
+          bottom: bounds.bottom,
+          left: bounds.left,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight
+        }
+      })
+      expect(infoBounds.top).toBeGreaterThanOrEqual(0)
+      expect(infoBounds.left).toBeGreaterThanOrEqual(0)
+      expect(infoBounds.right).toBeLessThanOrEqual(infoBounds.viewportWidth)
+      expect(infoBounds.bottom).toBeLessThanOrEqual(infoBounds.viewportHeight)
+      await infoClose.click()
       await expect(infoDialog).toBeHidden()
       await expect(infoButtons.nth(index)).toBeFocused()
     }
@@ -418,8 +545,51 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect(infoDialog).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(infoDialog).toBeHidden()
+    await expect(infoButtons.first()).toBeFocused()
     await expect(dialog(page)).toBeVisible()
   })
+
+  for (const zoomEquivalentWidth of [640, 320]) {
+    test(`keeps the information dialog usable at ${zoomEquivalentWidth === 640 ? '200%' : '400%'} zoom equivalent width`, async ({ page }) => {
+      await page.setViewportSize({ width: zoomEquivalentWidth, height: 900 })
+      await page.keyboard.press('Escape')
+      await resetAcl(page)
+      await openFolderAccess(page)
+
+      const infoButton = page.getByRole('button', { name: 'More information about Anyone logged in' })
+      const infoDialog = page.locator('solid-ui-access-control-general-access .access-grants-general-info-dialog')
+      const infoButtonBounds = await infoButton.boundingBox()
+      expect(infoButtonBounds?.width).toBeGreaterThanOrEqual(42)
+      expect(infoButtonBounds?.height).toBeGreaterThanOrEqual(42)
+      await infoButton.click()
+      await expect(infoDialog).toBeVisible()
+      const infoClose = infoDialog.getByRole('button', { name: 'Close information', exact: true })
+      await expect(infoClose).toBeVisible()
+      const infoCloseBounds = await infoClose.boundingBox()
+      expect(infoCloseBounds?.width).toBeGreaterThanOrEqual(42)
+      expect(infoCloseBounds?.height).toBeGreaterThanOrEqual(42)
+
+      const bounds = await infoDialog.evaluate(dialog => {
+        const rect = dialog.getBoundingClientRect()
+        return {
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          left: rect.left,
+          width: rect.width,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight
+        }
+      })
+      expect(bounds.width).toBeGreaterThan(0)
+      expect(bounds.top).toBeGreaterThanOrEqual(0)
+      expect(bounds.left).toBeGreaterThanOrEqual(0)
+      expect(bounds.right).toBeLessThanOrEqual(bounds.viewportWidth)
+      expect(bounds.bottom).toBeLessThanOrEqual(bounds.viewportHeight)
+      await infoClose.click()
+      await expect(infoDialog).toBeHidden()
+    })
+  }
 
   for (const resource of ['file', 'folder'] as const) {
     test(`supports all public roles except Owner/Admin on a ${resource}`, async ({ page }) => {
@@ -823,6 +993,7 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
           expect.objectContaining({ mode: ['Read', 'Write'], accessTo: [], default: ['http://127.0.0.1:3101/shared-folder/'] })
         ]))
         if (choice === 'Save Changes') {
+          await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
           await page.getByRole('button', { name: 'Cancel', exact: true }).click()
         }
         await openFolderAccess(page)

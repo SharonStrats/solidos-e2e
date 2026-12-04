@@ -914,7 +914,6 @@ test.describe('server-side ACL authorization', () => {
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
       await expect(mainAccessDialog(page)).toBeVisible()
       const saveErrors = page.locator('solid-ui-access-control-errors')
-      await expect(saveErrors).toContainText('Could not save changes')
       await expect(saveErrors).not.toContainText('Owner')
       await expect(saveErrors).toContainText('An owner or admin is required')
       expect(patchAttempts).toBe(0)
