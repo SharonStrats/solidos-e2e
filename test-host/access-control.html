@@ -224,6 +224,7 @@
       }
 
       function openAccessControl (protectedTarget = false, containerTarget = false) {
+        if (containerTarget) window.__accessControlFolderReady = false
         if (protectedTarget) accessGrants = protectedAccessGrants.map(grant => ({ ...grant }))
         if (containerTarget && accessGrants.length === 0) accessGrants = containerAuthorizations()
         // Keep the native control as the dialog's focus return target. The
@@ -249,7 +250,7 @@
         if (containerTarget) {
           const resource = `${location.origin}/shared-folder/`
           const authorizations = accessGrants
-          setTimeout(() => {
+          setTimeout(async () => {
             modal.accessContext = {
               resource,
               defaultACLResource: `${resource}.acl`,
@@ -261,6 +262,9 @@
               dataset: []
             }
             modal.requestUpdate()
+            await modal.updateComplete
+            await modal.updateComplete
+            window.__accessControlFolderReady = true
           }, 250)
         }
         if (protectedTarget) {
@@ -272,7 +276,7 @@
 
         // Keep the host deterministic while exercising the real modal. The
         // resulting in-memory ACL is exposed only for browser assertions.
-        modal.saveAccessChanges = async (scope = 'file') => {
+        modal.saveAccessChanges = async (scope = 'file', closeDialog = true) => {
           window.__accessControlLastScope = scope
           const changes = [
             ...modal.pendingAccessGrants.map(grant => ({
@@ -345,8 +349,11 @@
               message: modal.errors?.[0]?.message || 'Simulated ACL grant failure'
             }]
             modal.requestUpdate()
+            return false
           } else {
-            modal.shadowRoot?.querySelector('solid-ui-dialog')?.close()
+            modal.pendingAccessGrants = []
+            if (closeDialog) modal.shadowRoot?.querySelector('solid-ui-dialog')?.close()
+            return true
           }
         }
       }
