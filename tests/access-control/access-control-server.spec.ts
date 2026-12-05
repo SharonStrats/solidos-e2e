@@ -428,14 +428,18 @@ async function selectGeneralScope (
   await expect(input).toHaveValue(scope)
 }
 
-async function selectViewerGrant (page: import('@playwright/test').Page, role = 'Viewer'): Promise<void> {
+async function selectAgentGrant (
+  page: import('@playwright/test').Page,
+  webId: string,
+  role = 'Viewer'
+): Promise<void> {
   const inputs = page.locator('solid-ui-access-control-modal solid-ui-combobox input[role="combobox"]')
   await expect(inputs.first()).toBeVisible()
-  await inputs.first().fill(viewerUser.webId)
+  await inputs.first().fill(webId)
   const principalOptions = page.locator('solid-ui-access-control-modal solid-ui-combobox.access-principal-combobox [role="option"]')
   await expect.poll(() => principalOptions.count(), {
     timeout: 10_000,
-    message: 'The viewer WebID did not produce an access-target option'
+    message: 'The access target did not produce an access-target option'
   }).toBeGreaterThan(0)
   await inputs.first().press('ArrowDown')
   await inputs.first().press('Enter')
@@ -449,7 +453,11 @@ async function selectViewerGrant (page: import('@playwright/test').Page, role = 
       accessGrantViewModels: Array<{ role: string, subjects: Array<{ iri: string }> }>
     }).accessGrantViewModels.some(entry =>
       entry.role === role && entry.subjects.some(subject => subject.iri === webId)),
-  { webId: viewerUser.webId, role })).toBe(true)
+  { webId, role })).toBe(true)
+}
+
+async function selectViewerGrant (page: import('@playwright/test').Page, role = 'Viewer'): Promise<void> {
+  await selectAgentGrant(page, viewerUser.webId, role)
 }
 
 async function assertAgentGrant (
@@ -707,6 +715,60 @@ test.describe('server-side ACL authorization', () => {
     }
   })
 
+  for (const scenario of [
+    { existing: 'folder', existingLabel: 'Folder Only', addition: 'Contents Only' },
+    { existing: 'contents', existingLabel: 'Contents Only', addition: 'Folder Only' }
+  ] as const) {
+    test(`adds complementary ${scenario.addition} access beside a conditional ${scenario.existingLabel} grant`, async ({ page }) => {
+      const resource = await makeFolderAndFile(page, `conditional-complement-${scenario.existing}`)
+      const folder = resource.folderUrl!
+      try {
+        await seedScopeAcl(page, resource, `
+          <#viewer> a acl:Authorization;
+            ${scenario.existing === 'folder' ? `acl:accessTo <${folder}>;` : `acl:default <${folder}>;`}
+            acl:agent <${viewerUser.webId}>; acl:mode acl:Read; acl:condition <#condition>.
+          <#condition> acl:description "trusted client only".`)
+        const before = scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)
+        expect(before).toHaveLength(1)
+        await openManageAccessForFolder(page, folder)
+        const advanced = page.getByRole('switch', { name: 'Advanced', exact: true })
+        if (await advanced.getAttribute('aria-checked') === 'false') await advanced.click()
+        const shared = page.locator('solid-ui-access-control-shared-access')
+        const conditional = shared.locator('.access-grants-list li')
+          .filter({ has: page.locator('.access-role-readonly') })
+        await expect(conditional).toHaveCount(1)
+        await expect(conditional.locator('.access-scope-select input')).toHaveValue(scenario.existingLabel)
+        await expect(conditional.locator('.access-scope-select input')).toBeDisabled()
+
+        await selectViewerGrant(page, 'Editor')
+        const viewerScopes = await shared.evaluate((node, webId) => (node as HTMLElement & {
+          accessGrantViewModels: Array<{ subjects: Array<{ iri: string }>, scope?: string }>
+        }).accessGrantViewModels.filter(entry => entry.subjects.some(subject => subject.iri === webId))
+          .map(entry => entry.scope), viewerUser.webId)
+        expect(viewerScopes).toEqual(expect.arrayContaining(['folder', 'contents']))
+        await saveContainerScope(page)
+
+        const stored = await readAcl(page, resource.aclUrl)
+        const rules = scopeRules(stored, viewerUser.webId)
+        expect(rules).toHaveLength(2)
+        expect(rules).toContainEqual(before[0])
+        expect(rules).toContainEqual({
+          accessTo: scenario.existing === 'contents' ? [folder] : [],
+          defaults: scenario.existing === 'folder' ? [folder] : [],
+          modes: [acl.read, acl.write].sort(),
+          conditions: []
+        })
+        expect(stored.some(item =>
+          item.subject.value === `${resource.aclUrl}#condition` &&
+          item.predicate.value === aclDescription &&
+          item.object.value === 'trusted client only'
+        )).toBe(true)
+      } finally {
+        await dispose(page, resource)
+      }
+    })
+  }
+
   test('replaces combined access and preserves independently edited folder and contents grants', async ({ page, viewer }) => {
     const resource = await makeFolderAndFile(page, 'split-scopes')
     const folderUrl = resource.folderUrl!
@@ -825,8 +887,22 @@ test.describe('server-side ACL authorization', () => {
       if (await advanced.getAttribute('aria-checked') === 'false') await advanced.click()
 
       const folderRow = await rowForScope('folder')
-      await selectScope(folderRow.locator('.access-scope-select input[role="combobox"]'), 'Contents Only')
       const contentsRow = await rowForScope('contents')
+      if (conditioned) {
+        // Conditional grants are read-only, so their scopes cannot be swapped and must survive an unrelated save.
+        const sorted = (rules: ReturnType<typeof scopeRules>) => rules.map(rule => JSON.stringify(rule)).sort()
+        const before = sorted(scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId))
+        for (const row of [folderRow, contentsRow]) {
+          await expect(row.locator('.access-scope-select input[role="combobox"]')).toBeDisabled()
+          await expect(row.locator('.access-role-readonly')).toBeVisible()
+          await expect(row.locator('.access-grants-role input')).toHaveCount(0)
+        }
+        await selectPublicRole(page.locator('.access-role-select--public input'), 'Viewer')
+        await saveContainerScope(page, 'folder+contents')
+        expect(sorted(scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId))).toEqual(before)
+        return
+      }
+      await selectScope(folderRow.locator('.access-scope-select input[role="combobox"]'), 'Contents Only')
       await selectScope(contentsRow.locator('.access-scope-select input[role="combobox"]'), 'Folder Only')
       await saveContainerScope(page, 'folder+contents')
 
@@ -836,8 +912,8 @@ test.describe('server-side ACL authorization', () => {
       const contents = rules.find(rule => rule.defaults.includes(folderUrl))
       expect(folder).toMatchObject({ accessTo: [folderUrl], defaults: [], modes: [acl.read, acl.write] })
       expect(contents).toMatchObject({ accessTo: [], defaults: [folderUrl], modes: [acl.read] })
-      expect(folder?.conditions.map(condition => condition.value)).toEqual(conditioned ? [`${resource.aclUrl}#contents-condition`] : [])
-      expect(contents?.conditions.map(condition => condition.value)).toEqual(conditioned ? [`${resource.aclUrl}#folder-condition`] : [])
+      expect(folder?.conditions).toEqual([])
+      expect(contents?.conditions).toEqual([])
     } finally {
       await dispose(page, resource)
     }
@@ -931,12 +1007,60 @@ test.describe('server-side ACL authorization', () => {
     }
   })
 
+  test('blocks replacing the sole file owner with a staged Viewer', async ({ page }) => {
+    const resource = await makeFile(page, 'staged-owner-replacement')
+    try {
+      await seedScopeAcl(page, resource, '')
+      const before = scopeRules(await readAcl(page, resource.aclUrl), ownerUser.webId)
+      await openManageAccessForResource(page, resource.fileUrl, false)
+      await selectAgentGrant(page, ownerUser.webId, 'Viewer')
+      await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeEnabled()
+      await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+      await expect(page.locator('solid-ui-access-control-errors')).toContainText(
+        'An owner or admin is required'
+      )
+      expect(scopeRules(await readAcl(page, resource.aclUrl), ownerUser.webId)).toEqual(before)
+      await expect(mainAccessDialog(page)).toBeVisible()
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+
+  test('rejects a Basic-mode re-add for a conditional shared grant', async ({ page }) => {
+    const resource = await makeFile(page, 'basic-conditional-readd')
+    try {
+      await grant(page, resource.aclUrl, resource.fileUrl, viewerUser.webId, {
+        modes: [acl.read],
+        conditionDescription: 'trusted client only'
+      })
+      const before = scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)
+      await openManageAccessForResource(page, resource.fileUrl, false)
+      const input = page.locator(
+        'solid-ui-access-control-modal solid-ui-combobox.access-principal-combobox input[role="combobox"]'
+      )
+      await input.fill(viewerUser.webId)
+      const option = page.locator(
+        'solid-ui-access-control-modal solid-ui-combobox.access-principal-combobox [role="option"]'
+      ).first()
+      await expect(option).toBeVisible()
+      await input.press('ArrowDown')
+      await input.press('Enter')
+      await expect(page.locator('solid-ui-access-control-errors')).toContainText(
+        'This access has conditional permissions'
+      )
+      await expect(page.locator('solid-ui-access-control-modal .access-grants-pending-item')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
+      expect(scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)).toEqual(before)
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+
   test('does not revoke the current owner before transferring Control', async ({ page, viewer }) => {
     const resource = await makeFile(page, 'control-transfer')
     const shared = page.locator('solid-ui-access-control-shared-access')
-    let viewerContext: import('@playwright/test').BrowserContext | undefined
-    let viewerPage: import('@playwright/test').Page | undefined
-    let controlTransferred = false
+    let saveStarted = false
 
     try {
       await openManageAccessForResource(page, resource.fileUrl, false)
@@ -951,7 +1075,8 @@ test.describe('server-side ACL authorization', () => {
       const ownerRow = shared.locator('.access-grants-list li').nth(ownerIndex)
       await selectRole(ownerRow.locator('.access-grants-role input'), 'No Access')
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-      await expect(mainAccessDialog(page)).toHaveCount(0)
+      saveStarted = true
+      await expect(mainAccessDialog(page)).toHaveCount(0, { timeout: 30_000 })
 
       const quads = await readAcl(page, resource.aclUrl)
       const hasMode = (webId: string, mode: string) => quads.some(item =>
@@ -965,17 +1090,29 @@ test.describe('server-side ACL authorization', () => {
       )
       expect(hasMode(viewerUser.webId, acl.control)).toBe(true)
       expect(hasMode(ownerUser.webId, acl.control)).toBe(false)
-      controlTransferred = true
     } finally {
-      if (controlTransferred) {
-        viewerContext = await page.context().browser()?.newContext()
-        if (viewerContext) {
-          viewerPage = await viewerContext.newPage()
+      let restoreOwner = false
+      if (saveStarted) {
+        const response = await solidRequest(page, resource.aclUrl, { headers: { accept: 'text/turtle' } })
+        if (response.status === 401 || response.status === 403) {
+          restoreOwner = true
+        } else if (response.status !== 404) {
+          expect(response.status, `Could not inspect ACL ${resource.aclUrl}`).toBe(200)
+          const quads = new Parser({ baseIRI: resource.aclUrl }).parse(response.body)
+          restoreOwner = !scopeRules(quads, ownerUser.webId).some(rule => rule.modes.includes(acl.control))
+        }
+      }
+      if (restoreOwner) {
+        const viewerContext = await page.context().browser()?.newContext()
+        if (!viewerContext) throw new Error('Could not create a viewer browser context for cleanup.')
+        try {
+          const viewerPage = await viewerContext.newPage()
           await authenticateSolidUser(viewerPage, viewer)
           await grant(viewerPage, resource.aclUrl, resource.fileUrl, ownerUser.webId, {
             modes: [acl.read, acl.write, acl.control]
           })
           await dispose(page, resource)
+        } finally {
           await closeViewerContext(viewerContext)
         }
       } else {
@@ -1021,6 +1158,7 @@ test.describe('server-side ACL authorization', () => {
   })
 
   test('covers every supported role on a regular resource', async ({ page, viewer }) => {
+    test.setTimeout(360_000)
     const viewerContext = await page.context().browser()?.newContext()
     if (!viewerContext) throw new Error('Could not create a viewer browser context.')
     const viewerPage = await viewerContext.newPage()
@@ -1052,6 +1190,7 @@ test.describe('server-side ACL authorization', () => {
   })
 
   test('covers every supported role on a container and its default contents', async ({ page, viewer }) => {
+    test.setTimeout(360_000)
     for (const role of accessRoles) {
       const folderUrl = await createFolder(page, getLocalRuntime().podUrl, `e2e-acl-container-role-${role.toLowerCase()}-${Date.now()}`)
       const resource: ResourceCase = {
@@ -1087,6 +1226,7 @@ test.describe('server-side ACL authorization', () => {
   })
 
   test('edits and removes grants on both regular resources and containers', async ({ page, viewer }) => {
+    test.setTimeout(360_000)
     const viewerContext = await page.context().browser()?.newContext()
     if (!viewerContext) throw new Error('Could not create a viewer browser context.')
     const viewerPage = await viewerContext.newPage()
@@ -1156,10 +1296,11 @@ test.describe('server-side ACL authorization', () => {
     resource.aclUrl = await aclFor(page, folderUrl)
     const aclUrl = resource.aclUrl!
     try {
+      // Conditional combined grants are read-only; their preservation is covered by
+      // "keeps a single conditional shared Viewer read-only through an unrelated save".
       await grant(page, aclUrl, folderUrl, viewerUser.webId, {
         defaultResource: folderUrl,
-        modes: [acl.read, acl.write],
-        conditionDescription: 'trusted client only'
+        modes: [acl.read, acl.write]
       })
       await openManageAccessForFolder(page, folderUrl)
       const viewerRow = page.locator('solid-ui-access-control-modal .access-grants-list li').last()
@@ -1167,16 +1308,9 @@ test.describe('server-side ACL authorization', () => {
       await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
       await expect(mainAccessDialog(page)).toHaveCount(0)
       await assertAgentGrant(page, aclUrl, folderUrl, accessRoleModes.Viewer, folderUrl)
-      const quads = await readAcl(page, aclUrl)
-      const viewerSubjects = new Set(quads
-        .filter(item => item.predicate.value === acl.agent && item.object.value === viewerUser.webId)
-        .map(item => item.subject.value))
-      expect(viewerSubjects.size).toBeGreaterThan(0)
-      for (const subject of viewerSubjects) {
-        expect(quads.some(item =>
-          item.subject.value === subject &&
-          item.predicate.value === aclCondition)).toBe(true)
-      }
+      const rules = scopeRules(await readAcl(page, aclUrl), viewerUser.webId)
+      expect(rules.length).toBeGreaterThan(0)
+      for (const rule of rules) expect(rule.modes).toEqual([acl.read])
     } finally {
       await dispose(page, resource)
     }
@@ -1391,7 +1525,7 @@ test.describe('server-side ACL authorization', () => {
     }
   }
 
-  test('preserves conditions when editing an inherited conditional grant', async ({ page }) => {
+  test('keeps an inherited conditional grant read-only and preserves its conditions', async ({ page }) => {
     const parentUrl = await createFolder(page, getLocalRuntime().podUrl, `e2e-acl-inherited-condition-${Date.now()}`)
     const childUrl = new URL('child/', parentUrl).toString()
     const child: ResourceCase = { folderUrl: childUrl, fileUrl: '', aclUrl: '' }
@@ -1405,10 +1539,16 @@ test.describe('server-side ACL authorization', () => {
       await createFolder(page, parentUrl, 'child')
       child.aclUrl = await aclFor(page, childUrl)
       await openManageAccessForFolder(page, childUrl)
-      const viewerRow = page.locator('solid-ui-access-control-modal .access-grants-list li').last()
-      await selectRole(viewerRow.locator('solid-ui-combobox input[role="combobox"]'), 'Viewer')
-      await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
-      await expect(mainAccessDialog(page)).toHaveCount(0)
+      const viewerRow = page.locator('solid-ui-access-control-modal .access-grants-list li')
+        .filter({ has: page.locator('.access-role-readonly') })
+      await expect(viewerRow).toHaveCount(1)
+      await expect(viewerRow.locator('.access-role-readonly')).toHaveAttribute(
+        'title', 'This access has conditional permissions. Please update it in the app that created them.'
+      )
+      await expect(viewerRow.locator('.access-grants-role input')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
+      await selectPublicRole(page.locator('.access-role-select--public input'), 'Viewer')
+      await saveContainerScope(page)
 
       const quads = await readAcl(page, child.aclUrl)
       const viewerSubjects = new Set(quads
@@ -1427,7 +1567,7 @@ test.describe('server-side ACL authorization', () => {
   })
 
   for (const kind of ['file', 'folder'] as const) {
-    test(`edits one mixed-permission row while preserving every condition on a ${kind}`, async ({ page }) => {
+    test(`keeps mixed permissions read-only and preserves conditions on a ${kind}`, async ({ page }) => {
       const resource = kind === 'folder'
         ? await makeFolderAndFile(page, 'mixed-conditions')
         : await makeFile(page, 'mixed-conditions')
@@ -1446,41 +1586,42 @@ test.describe('server-side ACL authorization', () => {
           <#first-condition> acl:description "first".
           <#second-condition> acl:description "second".`)
         const conditions = [`${resource.aclUrl}#first-condition`, `${resource.aclUrl}#second-condition`].sort()
+        const before = scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)
         await openManageAccessForResource(page, target, kind === 'folder')
-        const inputs = page.locator('solid-ui-access-control-shared-access .access-grants-role input')
-        await expect(inputs).toHaveCount(3)
-        const mixedIndex = await inputs.evaluateAll(nodes => nodes.findIndex(node =>
-          (node as HTMLInputElement).value === 'Mixed permissions'))
-        expect(mixedIndex).toBeGreaterThanOrEqual(0)
+        if (kind === 'folder') await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+        const shared = page.locator('solid-ui-access-control-shared-access')
+        const rowFor = async (webId: string) => {
+          const index = await shared.evaluate((node, webId) => (node as HTMLElement & {
+            accessGrantViewModels: Array<{ subjects: Array<{ iri: string }> }>
+          }).accessGrantViewModels.findIndex(entry => entry.subjects.some(subject => subject.iri === webId)), webId)
+          expect(index, `Missing row for ${webId}`).toBeGreaterThanOrEqual(0)
+          return shared.locator('.access-grants-list li').nth(index)
+        }
+        // Both the viewer's mixed rules and Bob's conditional rule are read-only.
+        await expect(shared.locator('.access-grants-list li').filter({ has: page.locator('.access-role-readonly') }))
+          .toHaveCount(2)
+        const mixedRow = await rowFor(viewerUser.webId)
+        const bobRow = await rowFor(bob)
+        await expect(bobRow.locator('.access-role-readonly')).toBeVisible()
+        await expect(bobRow.locator('.access-grants-role input')).toHaveCount(0)
+        await expect(mixedRow.locator('.access-role-readonly')).toContainText('Mixed permissions')
+        await expect(mixedRow.locator('.access-role-readonly')).toHaveAttribute(
+          'title', 'This access has conditional permissions. Please update it in the app that created them.'
+        )
+        await expect(mixedRow.locator('.access-grants-role input')).toHaveCount(0)
+        if (kind === 'folder') await expect(mixedRow.locator('.access-scope-select input')).toBeDisabled()
         await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
-        await expect(page.getByText('Conditional access', { exact: true })).toHaveCount(0)
         await selectPublicRole(page.locator('.access-role-select--public input'), 'Viewer')
         await saveContainerScope(page, 'folder+contents')
-        let selected = scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)
-        expect(selected.map(rule => rule.modes).sort()).toEqual([
-          ['http://www.w3.org/ns/auth/acl#Append'], [acl.read, acl.write]
-        ])
-        expect(selected.flatMap(rule => rule.conditions.map(condition => condition.value)).sort()).toEqual(conditions)
-
-        await openManageAccessForResource(page, target, kind === 'folder')
-        const reopenedMixedIndex = await inputs.evaluateAll(nodes => nodes.findIndex(node =>
-          (node as HTMLInputElement).value === 'Mixed permissions'))
-        expect(reopenedMixedIndex).toBeGreaterThanOrEqual(0)
-        await expect(inputs.nth(reopenedMixedIndex)).toHaveValue('Mixed permissions')
-        await selectRole(inputs.nth(reopenedMixedIndex), 'Viewer')
-        await saveContainerScope(page, 'folder+contents')
         const stored = await readAcl(page, resource.aclUrl)
-        selected = scopeRules(stored, viewerUser.webId)
-        expect(selected).toHaveLength(2)
-        expect(selected.every(rule => rule.modes.length === 1 && rule.modes[0] === acl.read)).toBe(true)
+        const selected = scopeRules(stored, viewerUser.webId)
+        expect(selected).toEqual(before)
         expect(selected.flatMap(rule => rule.conditions.map(condition => condition.value)).sort()).toEqual(conditions)
         expect(scopeRules(stored, bob)[0].modes).toEqual([acl.read, acl.write])
+
         await openManageAccessForResource(page, target, kind === 'folder')
-        await expect(inputs).toHaveCount(3)
-        const reopenedViewerIndex = await inputs.evaluateAll(nodes => nodes.findIndex(node =>
-          (node as HTMLInputElement).value === 'Viewer'))
-        expect(reopenedViewerIndex).toBeGreaterThanOrEqual(0)
-        await expect(inputs.nth(reopenedViewerIndex)).toHaveValue('Viewer')
+        await expect(mixedRow.locator('.access-role-readonly')).toContainText('Mixed permissions')
+        await expect(mixedRow.locator('.access-grants-role input')).toHaveCount(0)
         await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
         await page.getByRole('button', { name: 'Cancel', exact: true }).click()
       } finally {
@@ -1488,6 +1629,39 @@ test.describe('server-side ACL authorization', () => {
       }
     })
   }
+
+  test('keeps a single conditional shared Viewer read-only through an unrelated save', async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'conditional-shared-viewer')
+    const folder = resource.folderUrl!
+    try {
+      await seedScopeAcl(page, resource, `
+        <#viewer> a acl:Authorization; acl:accessTo <${folder}>; acl:default <${folder}>;
+          acl:agent <${viewerUser.webId}>; acl:mode acl:Read; acl:condition <#condition>.
+        <#condition> acl:description "trusted client only".`)
+      const before = scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)
+      await openManageAccessForFolder(page, folder)
+      await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+      const row = page.locator('solid-ui-access-control-shared-access .access-grants-list li')
+        .filter({ has: page.locator('.access-role-readonly') })
+      await expect(row).toHaveCount(1)
+      await expect(row.locator('.access-role-readonly')).toHaveAttribute(
+        'title', 'This access has conditional permissions. Please update it in the app that created them.'
+      )
+      await expect(row.locator('.access-grants-role input')).toHaveCount(0)
+      await expect(row.locator('.access-scope-select input')).toBeDisabled()
+      await selectPublicRole(page.locator('.access-role-select--public input'), 'Viewer')
+      await saveContainerScope(page)
+      const stored = await readAcl(page, resource.aclUrl)
+      expect(scopeRules(stored, viewerUser.webId)).toEqual(before)
+      expect(stored.some(item =>
+        item.subject.value === `${resource.aclUrl}#condition` &&
+        item.predicate.value === aclDescription &&
+        item.object.value === 'trusted client only'
+      )).toBe(true)
+    } finally {
+      await dispose(page, resource)
+    }
+  })
 
   for (const failure of ['planning', 'text/n3', 'application/sparql-update'] as const) {
     test(`retains stored access when a scope transition fails during ${failure}`, async ({ page }) => {
@@ -1657,6 +1831,132 @@ test.describe('server-side ACL authorization', () => {
       expect(afterRevoke.flatMap(rule => rule.accessTo)).toEqual([folder])
       expect(afterRevoke.flatMap(rule => rule.defaults)).toEqual([])
       expect(afterRevoke.filter(rule => rule.accessTo.includes(folder)).map(rule => rule.modes)).toEqual([[acl.read]])
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+
+  test('revokes removed contents access after merging and narrowing General Access before saving', async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'general-merge-narrow')
+    const folder = resource.folderUrl!
+    try {
+      await seedScopeAcl(page, resource, `
+        <#folder> a acl:Authorization; acl:accessTo <${folder}>;
+          acl:agentClass <${foafAgent}>; acl:mode acl:Read.
+        <#contents> a acl:Authorization; acl:default <${folder}>;
+          acl:agentClass <${foafAgent}>; acl:mode acl:Read, acl:Write.`)
+      await openManageAccessForFolder(page, folder)
+      await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+      const publicRow = page.locator('solid-ui-access-control-general-access .access-grants-general-share').nth(1)
+      const scopes = publicRow.locator('.access-scope-select input')
+      await expect(scopes).toHaveCount(2)
+      await expect(scopes.first()).toHaveValue('Folder Only')
+      await selectGeneralScope(scopes.first(), 'Folder And Contents')
+      await expect(scopes).toHaveCount(1)
+      await selectGeneralScope(scopes.first(), 'Folder Only')
+      await expect(publicRow.locator('.access-role-select--public input').nth(1)).toHaveValue('No Access')
+      await saveContainerScope(page)
+      expect(classScopeRules(await readAcl(page, resource.aclUrl), foafAgent)).toEqual([{
+        accessTo: [folder], defaults: [], modes: [acl.read]
+      }])
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+
+  test('keeps a single conditional General Access grant read-only through an unrelated save', async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'conditional-general-viewer')
+    const folder = resource.folderUrl!
+    try {
+      await seedScopeAcl(page, resource, `
+        <#public> a acl:Authorization; acl:accessTo <${folder}>; acl:default <${folder}>;
+          acl:agentClass <${foafAgent}>; acl:mode acl:Read; acl:condition <#condition>.
+        <#condition> acl:description "trusted client only".`)
+      const before = classScopeRules(await readAcl(page, resource.aclUrl), foafAgent)
+      await openManageAccessForFolder(page, folder)
+      await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+      const general = page.locator('solid-ui-access-control-general-access')
+      const publicRow = general.locator('.access-grants-general-share').nth(1)
+      await expect(publicRow.locator('.access-role-readonly')).toHaveAttribute(
+        'title', 'This access has conditional permissions. Please update it in the app that created them.'
+      )
+      await expect(publicRow.locator('.access-role-select--public input')).toHaveCount(0)
+      await expect(publicRow.locator('.access-scope-select input')).toBeDisabled()
+      await selectRole(general.locator('.access-role-select--authenticated input'), 'Viewer')
+      await saveContainerScope(page)
+      const stored = await readAcl(page, resource.aclUrl)
+      expect(classScopeRules(stored, foafAgent)).toEqual(before)
+      expect(stored.some(item =>
+        item.subject.value === `${resource.aclUrl}#public` &&
+        item.predicate.value === aclCondition &&
+        item.object.value === `${resource.aclUrl}#condition`
+      )).toBe(true)
+      expect(stored.some(item =>
+        item.subject.value === `${resource.aclUrl}#condition` &&
+        item.predicate.value === aclDescription &&
+        item.object.value === 'trusted client only'
+      )).toBe(true)
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+
+  test('narrows a combined General Access grant without expanding an overlapping contents grant', async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'general-overlap-narrow')
+    const folder = resource.folderUrl!
+    try {
+      await seedScopeAcl(page, resource, `
+        <#combined> a acl:Authorization; acl:accessTo <${folder}>; acl:default <${folder}>;
+          acl:agentClass <${foafAgent}>; acl:mode acl:Read.
+        <#contents> a acl:Authorization; acl:default <${folder}>;
+          acl:agentClass <${foafAgent}>; acl:mode acl:Read, acl:Write.`)
+      await openManageAccessForFolder(page, folder)
+      await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+      const publicRow = page.locator('solid-ui-access-control-general-access .access-grants-general-share').nth(1)
+      const scopes = publicRow.locator('.access-scope-select input')
+      await expect(scopes).toHaveCount(2)
+      await expect(scopes.first()).toHaveValue('Folder And Contents')
+      await selectGeneralScope(scopes.first(), 'Folder Only')
+      await saveContainerScope(page)
+      expect(classScopeRules(await readAcl(page, resource.aclUrl), foafAgent)).toEqual(expect.arrayContaining([
+        { accessTo: [folder], defaults: [], modes: [acl.read] },
+        { accessTo: [], defaults: [folder], modes: [acl.read, acl.write] }
+      ]))
+      expect(classScopeRules(await readAcl(page, resource.aclUrl), foafAgent)).toHaveLength(2)
+    } finally {
+      await dispose(page, resource)
+    }
+  })
+
+  test('preserves an overlapping folder-and-contents grant when removing a narrower folder grant', async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'overlapping-general-access')
+    const folder = resource.folderUrl!
+    try {
+      await seedScopeAcl(page, resource, `
+        <#combined> a acl:Authorization;
+          acl:accessTo <${folder}>;
+          acl:default <${folder}>;
+          acl:agentClass <${foafAgent}>;
+          acl:mode acl:Read, acl:Write.
+        <#folder-only> a acl:Authorization;
+          acl:accessTo <${folder}>;
+          acl:agentClass <${foafAgent}>;
+          acl:mode acl:Read.
+      `)
+
+      await openManageAccessForFolder(page, folder)
+      const general = page.locator('solid-ui-access-control-general-access')
+      await page.getByRole('switch', { name: 'Advanced', exact: true }).click()
+      const publicRow = general.locator('.access-grants-general-share').nth(1)
+      await expect(publicRow.locator('.access-role-select--public input')).toHaveCount(2)
+      await selectPublicRole(publicRow.locator('.access-role-select--public input').nth(1), 'No Access')
+      await saveContainerScope(page)
+
+      expect(classScopeRules(await readAcl(page, resource.aclUrl), foafAgent)).toEqual([{
+        accessTo: [folder],
+        defaults: [folder],
+        modes: [acl.read, acl.write]
+      }])
     } finally {
       await dispose(page, resource)
     }
@@ -1943,6 +2243,8 @@ test.describe('server-side ACL authorization', () => {
 
   for (const kind of ['file', 'folder'] as const) {
     test(`persists public data-access roles without Control on a ${kind}`, async ({ page, request }) => {
+      // Five role round-trips with a reload per open exceed the default budget on folders.
+      test.setTimeout(360_000)
       const resource = kind === 'folder'
         ? await makeFolderAndFile(page, 'public-roles')
         : await makeFile(page, 'public-roles')

@@ -406,7 +406,7 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect(page.getByText(/ClientCondition|IssuerCondition/)).toHaveCount(0)
     const firstGrant = page.locator('.access-grants-list li').first()
     await expect(firstGrant).toBeVisible()
-    await selectRole(page, firstGrant.locator('input[role="combobox"]'), 'Editor')
+    await expect(firstGrant.locator('.access-role-readonly')).toContainText('Mixed permissions')
 
     const state = await saveAndReadState(page) as {
       grants: Array<{ condition?: Array<{ id: string, properties: Record<string, string[]> }> }>
@@ -491,6 +491,75 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   })
 
+  test('keeps file General Access roles editable without Advanced or folder scopes', async ({ page }) => {
+    await expect(page.getByRole('switch', { name: 'Advanced', exact: true })).toHaveCount(0)
+    const general = page.locator('solid-ui-access-control-general-access')
+    await expect(general.locator('.access-scope-select')).toHaveCount(0)
+    const authenticated = general.locator('.access-role-select--authenticated input[role="combobox"]')
+    const publicRole = general.locator('.access-role-select--public input[role="combobox"]')
+    await expect(authenticated).toBeEnabled()
+    await expect(publicRole).toBeEnabled()
+
+    await selectVisibleOption(page, authenticated, 'Viewer')
+    await selectVisibleOption(page, publicRole, 'Editor')
+    const state = await saveAndReadState(page) as {
+      grants: Array<{ agentClass: string[], mode: string[] }>
+    }
+    expect(state.grants.find(grant =>
+      grant.agentClass.includes('http://www.w3.org/ns/auth/acl#AuthenticatedAgent'))?.mode).toEqual(['Read'])
+    expect(state.grants.find(grant =>
+      grant.agentClass.includes('http://xmlns.com/foaf/0.1/Agent'))?.mode).toEqual(['Read', 'Write'])
+
+    await page.getByRole('button', { name: 'Open sharing settings' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await expect(page.getByRole('switch', { name: 'Advanced', exact: true })).toHaveCount(0)
+    await expect(general.locator('.access-scope-select')).toHaveCount(0)
+    await expect(authenticated).toHaveValue('Viewer')
+    await expect(publicRole).toHaveValue('Editor')
+    await expect(page.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+  })
+
+  test('starts folder General Access without scopes and retains Advanced split roles', async ({ page }) => {
+    await page.keyboard.press('Escape')
+    await resetAcl(page)
+    await openFolderAccess(page)
+
+    const general = page.locator('solid-ui-access-control-general-access')
+    const advanced = page.getByRole('switch', { name: 'Advanced', exact: true })
+    await expect(advanced).toHaveAttribute('aria-checked', 'false')
+    await expect(general.locator('.access-scope-select')).toHaveCount(0)
+    const publicRow = general.locator('.access-grants-general-share').nth(1)
+    await selectVisibleOption(page, publicRow.locator('.access-role-select--public input'), 'Viewer')
+    await advanced.click()
+    await expect(general.locator('.access-scope-select input')).toHaveCount(2)
+    await expect(publicRow.locator('.access-scope-select input')).toHaveValue('Folder And Contents')
+    await selectScope(page, publicRow.locator('.access-scope-select input'), 'Folder Only')
+    await expect(publicRow.locator('.access-scope-select input')).toHaveCount(2)
+    await expect(publicRow.locator('.access-role-select--public input').nth(1)).toHaveValue('No Access')
+    await selectVisibleOption(page, publicRow.locator('.access-role-select--public input').nth(1), 'Editor')
+
+    const state = await saveAndReadState(page) as {
+      grants: Array<{ agentClass: string[], mode: string[], accessTo?: string[], default?: string[] }>
+    }
+    const publicGrants = state.grants.filter(grant =>
+      grant.agentClass.includes('http://xmlns.com/foaf/0.1/Agent'))
+    expect(publicGrants.map(grant => ({
+      mode: grant.mode,
+      accessTo: grant.accessTo ?? [],
+      default: grant.default ?? []
+    }))).toEqual(expect.arrayContaining([
+      { mode: ['Read'], accessTo: ['http://127.0.0.1:3101/shared-folder/'], default: [] },
+      { mode: ['Read', 'Write'], accessTo: [], default: ['http://127.0.0.1:3101/shared-folder/'] }
+    ]))
+    expect(publicGrants).toHaveLength(2)
+    await openFolderAccess(page)
+    await expect(publicRow.locator('.access-scope-select input')).toHaveCount(2)
+    await expect(publicRow.locator('.access-scope-select input').nth(0)).toHaveValue('Folder Only')
+    await expect(publicRow.locator('.access-scope-select input').nth(1)).toHaveValue('Contents Only')
+    await expect(publicRow.locator('.access-role-select--public input').nth(0)).toHaveValue('Viewer')
+    await expect(publicRow.locator('.access-role-select--public input').nth(1)).toHaveValue('Editor')
+  })
+
   test('shows general access scope controls, information buttons, and no owner roles', async ({ page }) => {
     await resetAcl(page)
     await page.keyboard.press('Escape')
@@ -509,6 +578,14 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect(general.locator('.access-scope-select').first()).toBeVisible()
     await expect(general.locator('.access-role-select--authenticated').first()).toBeVisible()
     await expect(general.locator('.access-role-select--public').first()).toBeVisible()
+    const addAccess = page.locator('solid-ui-access-control-add-access')
+    const principalBox = addAccess.locator('.access-grants-input')
+    const roleBox = addAccess.locator('.access-role-select--top')
+    const principalBounds = await principalBox.boundingBox()
+    const roleBounds = await roleBox.boundingBox()
+    expect(principalBounds).not.toBeNull()
+    expect(roleBounds).not.toBeNull()
+    expect(roleBounds!.y).toBeGreaterThanOrEqual(principalBounds!.y + principalBounds!.height)
 
     const infoDialog = general.locator('.access-grants-general-info-dialog')
     const infoButtons = general.locator('.access-grants-general-info-button')
@@ -536,6 +613,10 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
       expect(infoBounds.left).toBeGreaterThanOrEqual(0)
       expect(infoBounds.right).toBeLessThanOrEqual(infoBounds.viewportWidth)
       expect(infoBounds.bottom).toBeLessThanOrEqual(infoBounds.viewportHeight)
+      const parentBounds = await dialog(page).boundingBox()
+      expect(parentBounds).not.toBeNull()
+      expect(infoBounds.left).toBeGreaterThanOrEqual(parentBounds!.x)
+      expect(infoBounds.right).toBeLessThanOrEqual(parentBounds!.x + parentBounds!.width)
       await infoClose.click()
       await expect(infoDialog).toBeHidden()
       await expect(infoButtons.nth(index)).toBeFocused()
@@ -568,6 +649,11 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
       const infoCloseBounds = await infoClose.boundingBox()
       expect(infoCloseBounds?.width).toBeGreaterThanOrEqual(42)
       expect(infoCloseBounds?.height).toBeGreaterThanOrEqual(42)
+      const infoDialogBounds = await infoDialog.boundingBox()
+      expect(infoDialogBounds).not.toBeNull()
+      expect(infoCloseBounds!.y - infoDialogBounds!.y).toBeLessThanOrEqual(12)
+      expect(infoDialogBounds!.x + infoDialogBounds!.width - infoCloseBounds!.x - infoCloseBounds!.width)
+        .toBeLessThanOrEqual(12)
 
       const bounds = await infoDialog.evaluate(dialog => {
         const rect = dialog.getBoundingClientRect()
@@ -586,6 +672,10 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
       expect(bounds.left).toBeGreaterThanOrEqual(0)
       expect(bounds.right).toBeLessThanOrEqual(bounds.viewportWidth)
       expect(bounds.bottom).toBeLessThanOrEqual(bounds.viewportHeight)
+      const parentBounds = await dialog(page).boundingBox()
+      expect(parentBounds).not.toBeNull()
+      expect(bounds.left).toBeGreaterThanOrEqual(parentBounds!.x)
+      expect(bounds.right).toBeLessThanOrEqual(parentBounds!.x + parentBounds!.width)
       await infoClose.click()
       await expect(infoDialog).toBeHidden()
     })
@@ -667,6 +757,54 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect.poll(() => page.evaluate(() => (window as unknown as { __accessControlLastScope: string }).__accessControlLastScope))
       .toBe('folder+contents')
   })
+
+  for (const scenario of [
+    { existing: 'folder', existingLabel: 'Folder Only', addition: 'Contents Only' },
+    { existing: 'contents', existingLabel: 'Contents Only', addition: 'Folder Only' }
+  ] as const) {
+    test(`allows Advanced complementary access beside a conditional ${scenario.existingLabel} grant`, async ({ page }) => {
+      await page.keyboard.press('Escape')
+      await resetAcl(page)
+      await openFolderAccess(page)
+      await page.locator('solid-ui-access-control-modal').evaluate((modal: HTMLElement & {
+        accessGrants: Array<Record<string, unknown>>
+      }, existing) => {
+        const folder = `${location.origin}/shared-folder/`
+        modal.accessGrants = [...modal.accessGrants, {
+          id: `${folder}.acl#conditional`,
+          agent: [`${location.origin}/subjects/viewer#me`],
+          agentClass: [],
+          agentGroup: [],
+          origin: [],
+          accessTo: existing === 'folder' ? [folder] : [],
+          default: existing === 'contents' ? [folder] : [],
+          mode: ['Read'],
+          condition: [{ id: `${folder}.acl#condition`, blankNode: false, properties: {} }]
+        }]
+      }, scenario.existing)
+
+      const advanced = page.getByRole('switch', { name: 'Advanced', exact: true })
+      if (await advanced.getAttribute('aria-checked') === 'false') await advanced.click()
+      const shared = page.locator('solid-ui-access-control-shared-access')
+      const conditional = shared.locator('.access-grants-list li')
+        .filter({ has: page.locator('.access-role-readonly') })
+      await expect(conditional).toHaveCount(1)
+      await expect(conditional.locator('.access-scope-select input')).toHaveValue(scenario.existingLabel)
+      await expect(conditional.locator('.access-scope-select input')).toBeDisabled()
+
+      const principal = comboboxes(page).first()
+      await principal.fill(subjectCases[3].value)
+      await page.getByRole('option', { name: subjectCases[3].optionName }).click()
+      await expect(page.locator('.access-grants-pending-item')).toHaveCount(1)
+      await selectRole(page, comboboxes(page).nth(1), 'Editor')
+      await expect(shared.locator('.access-scope-select input')).toHaveCount(3)
+      const scopes = await shared.locator('.access-scope-select input').evaluateAll(inputs =>
+        inputs.map(input => (input as HTMLInputElement).value))
+      expect(scopes).toContain(scenario.existingLabel)
+      expect(scopes).toContain(scenario.addition)
+      await expect(conditional.locator('.access-role-readonly')).toBeVisible()
+    })
+  }
 
   test('restores Applies To for saved folder-only and contents-only grants', async ({ page }) => {
     await resetAcl(page)
