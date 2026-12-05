@@ -32,7 +32,19 @@ type BrowserScopeAcl = Record<ScopePlanner, (
   folder: string,
   subject: { type: 'agent', iri: string },
   modes: Array<'Read' | 'Write'>
-) => Promise<unknown>> & { applyPlan: (plan: unknown) => Promise<unknown> }
+) => Promise<unknown>> & {
+  planChangeContainerAccess: (
+    folder: string,
+    subject: { type: 'agent', iri: string },
+    change: {
+      previousScope: 'folder+contents'
+      scope: 'folder' | 'contents'
+      modes: Array<'Read' | 'Write'>
+      authorizationIds: string[]
+    }
+  ) => Promise<unknown>
+  applyPlan: (plan: unknown) => Promise<unknown>
+}
 
 function mainAccessDialog (page: import('@playwright/test').Page) {
   return page.locator('solid-ui-access-control-modal solid-ui-dialog dialog:not(.access-grants-general-info-dialog)')
@@ -1490,6 +1502,66 @@ test.describe('server-side ACL authorization', () => {
       }
     })
   }
+
+  test('uses authorization IDs for conditional split-scope transitions without changing owners or unrelated subjects', async ({ page }) => {
+    const resource = await makeFolderAndFile(page, 'authorization-id-transition')
+    const folder = resource.folderUrl!
+    const unrelated = 'https://unrelated.example/profile/card#me'
+    const conditionId = `${resource.aclUrl}#shared-condition`
+    const folderGrantId = `${resource.aclUrl}#viewer-folder`
+    const contentsGrantId = `${resource.aclUrl}#viewer-contents`
+    try {
+      await seedScopeAcl(page, resource, `
+        <#viewer-folder> a acl:Authorization; acl:accessTo <${folder}>;
+          acl:agent <${viewerUser.webId}>; acl:mode acl:Read;
+          acl:condition <#shared-condition>.
+        <#viewer-contents> a acl:Authorization; acl:default <${folder}>;
+          acl:agent <${viewerUser.webId}>; acl:mode acl:Read;
+          acl:condition <#shared-condition>.
+        <#unrelated> a acl:Authorization; acl:accessTo <${folder}>; acl:default <${folder}>;
+          acl:agent <${unrelated}>; acl:mode acl:Read, acl:Write.
+        <#shared-condition> acl:description "trusted client only".`)
+
+      const beforeOwner = scopeRules(await readAcl(page, resource.aclUrl), ownerUser.webId)
+      const beforeUnrelated = scopeRules(await readAcl(page, resource.aclUrl), unrelated)
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.url() === resource.aclUrl && response.request().method() === 'PATCH'),
+        page.evaluate(async ({ folder, authorizationIds, webId }) => {
+          const logic = (window as typeof window & {
+            SolidLogic?: { solidLogicSingleton: { acl: BrowserScopeAcl } }
+          }).SolidLogic?.solidLogicSingleton.acl
+          if (!logic) throw new Error('The application ACL planner is unavailable.')
+          const plan = await logic.planChangeContainerAccess(folder, { type: 'agent', iri: webId }, {
+            previousScope: 'folder+contents',
+            scope: 'folder',
+            modes: ['Read', 'Write'],
+            authorizationIds
+          })
+          await logic.applyPlan(plan)
+        }, {
+          folder,
+          authorizationIds: [folderGrantId, contentsGrantId],
+          webId: viewerUser.webId
+        })
+      ])
+      expect(response.ok(), `ACL PATCH returned HTTP ${response.status()}`).toBe(true)
+
+      const stored = await readAcl(page, resource.aclUrl)
+      const viewerRules = scopeRules(stored, viewerUser.webId)
+      expect(viewerRules).toHaveLength(1)
+      expect(viewerRules[0]).toMatchObject({
+        accessTo: [folder],
+        defaults: [],
+        modes: [acl.read, acl.write].sort()
+      })
+      expect(viewerRules[0].conditions.map(condition => condition.value)).toEqual([conditionId])
+      expect(scopeRules(stored, ownerUser.webId)).toEqual(beforeOwner)
+      expect(scopeRules(stored, unrelated)).toEqual(beforeUnrelated)
+      expect(stored.filter(item => item.subject.value === conditionId)).toHaveLength(1)
+    } finally {
+      await dispose(page, resource)
+    }
+  })
 
   for (const contentType of ['text/n3', 'application/sparql-update'] as const) {
     for (const ambiguous of [false, true]) {
