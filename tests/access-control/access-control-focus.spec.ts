@@ -407,6 +407,8 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     const firstGrant = page.locator('.access-grants-list li').first()
     await expect(firstGrant).toBeVisible()
     await expect(firstGrant.locator('.access-role-readonly')).toContainText('Mixed permissions')
+    await expect(firstGrant.locator('input[role="combobox"]')).toHaveCount(0)
+    await addSubject(page, subjectCases[0], 'Editor')
 
     const state = await saveAndReadState(page) as {
       grants: Array<{ condition?: Array<{ id: string, properties: Record<string, string[]> }> }>

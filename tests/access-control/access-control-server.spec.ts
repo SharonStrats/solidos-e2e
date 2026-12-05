@@ -756,7 +756,7 @@ test.describe('server-side ACL authorization', () => {
           accessTo: scenario.existing === 'contents' ? [folder] : [],
           defaults: scenario.existing === 'folder' ? [folder] : [],
           modes: [acl.read, acl.write].sort(),
-          conditions: []
+          conditions: scenario.existing === 'folder' ? before[0].conditions : []
         })
         expect(stored.some(item =>
           item.subject.value === `${resource.aclUrl}#condition` &&
@@ -1045,10 +1045,18 @@ test.describe('server-side ACL authorization', () => {
       await expect(option).toBeVisible()
       await input.press('ArrowDown')
       await input.press('Enter')
-      await expect(page.locator('solid-ui-access-control-errors')).toContainText(
+      await expect(page.locator('solid-ui-access-control-add-access').getByRole('alert')).toContainText(
         'This access has conditional permissions'
       )
       await expect(page.locator('solid-ui-access-control-modal .access-grants-pending-item')).toHaveCount(0)
+      await page.getByRole('button', { name: 'Save Changes', exact: true }).click()
+      await expect(mainAccessDialog(page)).toBeVisible()
+      await expect(page.locator('solid-ui-access-control-add-access').getByRole('alert')).toContainText(
+        'This access has conditional permissions'
+      )
+      await expect(page.locator('solid-ui-access-control-modal .access-grants-pending-item')).toHaveCount(0)
+      expect(scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)).toEqual(before)
+      await input.fill('')
       await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
       expect(scopeRules(await readAcl(page, resource.aclUrl), viewerUser.webId)).toEqual(before)
       await page.getByRole('button', { name: 'Cancel', exact: true }).click()

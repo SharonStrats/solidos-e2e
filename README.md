@@ -121,6 +121,10 @@ ESM shims, or an import map:
 npm run test:access-control
 ```
 
+Both access-control wrappers forward Playwright arguments. For focused reruns,
+use `npm run test:access-control -- --grep "test name"` or
+`npm run test:access-control:server -- --grep "test name"`.
+
 There are three functional test modes:
 
 1. **Public profile reads** — run against a readable profile, including a
@@ -758,8 +762,12 @@ Every mutation is checked through the browser and the persisted RDF document.
 - verify saved `acl:accessTo` and `acl:default` statements;
 - authenticate a distinct viewer and check read/write outcomes for files,
   containers, and container contents across supported roles;
-- preserve an existing conditional grant when editing it, without claiming
-  condition editing or condition enforcement;
+- keep conditional grants read-only and preserve them through unrelated saves
+  and complementary Folder Only / Contents Only additions in Advanced mode,
+  without claiming condition editing or condition enforcement;
+- retain folder conditions when extending access to contents, matching the
+  existing contents-grant planner;
+- reject overlapping conditional re-additions in Basic mode;
 - verify combined principal and general-access changes;
 - attempt anonymous public reads where the server supports public `Read`;
 - delete each test resource in cleanup; the wrapper also cleans disposable

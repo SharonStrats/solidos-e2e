@@ -19,7 +19,7 @@ try {
   if (build.status !== 0) {
     exitCode = build.status || 1
   } else {
-    const tests = spawnSync('npx', ['playwright', 'test', 'tests/access-control/access-control-focus.spec.ts'], {
+    const tests = spawnSync('npx', ['playwright', 'test', 'tests/access-control/access-control-focus.spec.ts', ...process.argv.slice(2)], {
       cwd: process.cwd(),
       env: environment,
       stdio: 'inherit'

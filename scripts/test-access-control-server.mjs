@@ -22,7 +22,7 @@ try {
     if (setup.status !== 0) exitCode = setup.status || 1
   }
   if (exitCode === 1 && (!disposable || existsSync(runtimeFile))) {
-    const tests = spawnSync('npx', ['playwright', 'test', 'tests/access-control/access-control-server.spec.ts'], {
+    const tests = spawnSync('npx', ['playwright', 'test', 'tests/access-control/access-control-server.spec.ts', ...process.argv.slice(2)], {
       cwd: process.cwd(), env: environment, stdio: 'inherit'
     })
     if (tests.error) throw tests.error
