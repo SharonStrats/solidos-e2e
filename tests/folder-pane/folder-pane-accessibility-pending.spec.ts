@@ -126,14 +126,21 @@ test.describe('pending folder-pane and resource-pane accessibility coverage', ()
 
   // FolderPaneFeedback.md A6: navigation and asynchronous replacement must
   // return focus to a useful control and announce the resulting state.
-  test.skip('A6 returns focus and announces completion after resource navigation', async ({ page }) => {
-    const resource = page.locator('folder-pane-container li[data-resource-id]').first()
-    await resource.locator('button.resource-open-button').click()
+  test('A6 returns focus and announces completion after resource navigation', async ({ page }) => {
+    const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+    const sourceCase = (await seedRepresentativeFolderPaneCases(page, containerUrl))
+      .find(resourceCase => resourceCase.paneName === 'source')
+    expect(sourceCase).toBeDefined()
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await openFolderPane(page, containerUrl)
+    await page.locator(
+      `folder-pane-container li[data-resource-id][about="<${sourceCase!.resourceUrl}>"] button.resource-open-button`
+    ).click()
     await expect.poll(() => page.evaluate(() => {
       const active = document.activeElement
       return active?.getAttribute('aria-label') ?? active?.tagName ?? null
     })).not.toBeNull()
-    await expect(page.locator('[role="status"], [role="alert"]')).toContainText(/loaded|open|ready/i)
+    await expect(page.locator('.folder-pane-status')).toContainText('Content loaded.')
   })
 
   // FolderPaneFeedback.md A7: keyboard focus, target size, and contrast need
