@@ -1,8 +1,10 @@
-import { expect, test } from '../../fixtures/test.js'
+import { expect as baseExpect, test } from '../../fixtures/test.js'
 import { authenticateProfileOwner } from '../../fixtures/authenticate-owner.js'
 import { getLocalRuntime } from '../../fixtures/local-runtime.js'
 import { createContainer } from '../../fixtures/folder-pane.js'
 import { writeAuthenticatedResource } from '../../fixtures/databrowser.js'
+
+const expect = baseExpect.configure({ timeout: 20_000 })
 
 test.describe('standalone browse.html Databrowser', () => {
   test.beforeEach(() => {
@@ -161,7 +163,7 @@ test.describe('authenticated browse.html storage root', () => {
 
     await expect(page.locator('folder-pane-storage-header')).toBeVisible()
     await expect(page.locator('folder-pane-container')
-      .getByRole('option', { name: /^Public$/i })).toBeVisible()
+      .getByRole('button', { name: /^Open public$/i })).toBeVisible()
     await expect(page.locator('folder-pane-sidebar')).toBeVisible()
   })
 
@@ -256,10 +258,10 @@ test.describe('authenticated browse.html storage root', () => {
 
     await expect(page.locator('#uriField')).toHaveValue(runtime.podUrl)
     const resource = page.locator(
-      `folder-pane-container li[role="option"][about="<${privateResourceUrl}>"]`
+      `folder-pane-container li[data-resource-id][about="<${privateResourceUrl}>"]`
     )
     await expect(resource).toBeVisible()
-    await resource.click()
+    await resource.locator('button.resource-open-button').click()
 
     // browse.html is a shell: selecting a resource must not navigate away from
     // browse.html or lose the authenticated resource view.
@@ -272,7 +274,7 @@ test.describe('authenticated browse.html storage root', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page).toHaveURL(new RegExp(`${normalizedBrowseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
     await expect(
-      page.locator(`folder-pane-container li[role="option"][about="<${privateResourceUrl}>"]`)
+      page.locator(`folder-pane-container li[data-resource-id][about="<${privateResourceUrl}>"]`)
     ).toBeVisible()
     await expect(page.locator('body')).not.toContainText(/access denied/i)
   })

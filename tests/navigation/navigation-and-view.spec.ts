@@ -5,12 +5,12 @@ import { getLocalRuntime } from '../../fixtures/local-runtime.js'
 import { resetLocalProfile } from '../../fixtures/reset-local-profile.js'
 
 /*
- * The navigation and view matrix of mydocs/SolidosNavigationAndView.md.
+ * The navigation and view rules of mydocs/navigationrules.md.
  *
  * Folder views:
  * - explorer:  storage header, sidebar and content (own storage, server root, account menu, browse.html)
  * - storage:   storage header, sidebar and content (someone else's storage, under their navbar)
- * - container: the container alone (a plain container URL)
+ * - container: storage header and content without a sidebar (a resource URL)
  * None of them carries the file explorer header.
  */
 
@@ -84,16 +84,18 @@ test.describe('logged in, viewing my own content', () => {
     await expect(page.locator('solid-panes-navbar')).toBeHidden()
   })
 
-  test('my profile shows the profile pane', async ({ page }) => {
+  test('my profile opens my storage, with Profile available from the account menu', async ({ page }) => {
     const targets = navigationTargets()
 
     await page.goto(targets.ownerProfile, { waitUntil: 'domcontentloaded' })
 
+    await expectExplorerView(page)
+    await expect(page.locator('solid-panes-navbar')).toBeHidden()
+    await selectAccountItem(page, 'Profile')
     await expectProfileView(page)
-    await expectNoFolderView(page)
   })
 
-  test('a resource is shown by itself', async ({ page }) => {
+  test('a direct resource keeps both storage and file headers', async ({ page }) => {
     const targets = navigationTargets()
 
     await page.goto(targets.ownerResource, { waitUntil: 'domcontentloaded' })
@@ -101,7 +103,7 @@ test.describe('logged in, viewing my own content', () => {
     await expect(page.locator('solid-ui-account')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Navigation E2E resource' })).toBeVisible()
     await expect(page.locator('solid-ui-file-explorer-header')).toHaveCount(1)
-    await expectNoFolderView(page)
+    await expect(page.locator('folder-pane-storage-header')).toBeVisible()
   })
 
   test('an authenticated resource stays loading until session restoration finishes on refresh', async ({ page }) => {
@@ -157,7 +159,7 @@ test.describe('logged in, viewing my own content', () => {
       await expect(page.locator('solid-ui-account')).toBeVisible()
       await expect(page.getByRole('heading', { name: 'Navigation E2E resource' })).toBeVisible()
       await expect(page.locator('solid-ui-file-explorer-header')).toHaveCount(1)
-      await expectNoFolderView(page)
+      await expect(page.locator('folder-pane-storage-header')).toBeVisible()
       expect(await page.evaluate(() => {
         const observation = window.startupObservation
         if (!observation) throw new Error('Startup observation is unavailable.')
@@ -184,7 +186,7 @@ test.describe('logged in, viewing my own content', () => {
     await page.goto(targets.ownerIndexedContainer, { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('main', { name: 'Address Book', exact: true })).toBeVisible()
-    await expectNoFolderView(page)
+    await expect(page.locator('folder-pane-storage-header')).toBeVisible()
   })
 
   test('a container with an index opened without its trailing slash shows its application pane', async ({ page }) => {
@@ -193,7 +195,7 @@ test.describe('logged in, viewing my own content', () => {
     await page.goto(targets.ownerIndexedContainer.replace(/\/$/, ''), { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('main', { name: 'Address Book', exact: true })).toBeVisible()
-    await expectNoFolderView(page)
+    await expect(page.locator('folder-pane-storage-header')).toBeVisible()
     await expect(page.locator('#OutlineView solid-ui-error-state')).toHaveCount(0)
   })
 
@@ -383,7 +385,7 @@ test.describe('logged out, opening private content by its URL', () => {
       await page.goto(targets.ownerIndexedContainer, { waitUntil: 'domcontentloaded' })
 
       await expect(page.getByRole('main', { name: 'Address Book', exact: true })).toBeVisible()
-      await expectNoFolderView(page)
+      await expect(page.locator('folder-pane-storage-header')).toBeVisible()
       await expect(page.locator('#OutlineView solid-ui-error-state')).toHaveCount(0)
     } finally {
       await context.close()
@@ -423,7 +425,7 @@ test.describe('logging in from the page being viewed', () => {
 
       expect(page.url()).toBe(targets.ownerIndexedContainer)
       await expect(page.getByRole('main', { name: 'Address Book', exact: true })).toBeVisible()
-      await expectNoFolderView(page)
+      await expect(page.locator('folder-pane-storage-header')).toBeVisible()
       await expect(page.locator('#OutlineView solid-ui-error-state')).toHaveCount(0)
     } finally {
       await context.close()
@@ -444,6 +446,128 @@ test.describe('browse.html', () => {
     await expectExplorerView(page)
   })
 })
+
+test.describe('documented storage and pane-switching rules', () => {
+  test.setTimeout(120_000)
+
+  test.beforeEach(async ({ page }) => {
+    skipUnlessRunner()
+    await resetLocalProfile()
+    await authenticateProfileOwner(page)
+  })
+
+  for (const width of [1280, 390]) {
+    for (const entry of ['direct', 'browse', 'embedded'] as const) {
+      for (const kind of ['file', 'container', 'application'] as const) {
+        test(`${entry} ${kind} retains its headers and menu targets at ${width}px`, async ({ page }) => {
+          await page.setViewportSize({ width, height: 900 })
+          const targets = navigationTargets()
+          const url = kind === 'file' ? targets.ownerResource
+            : kind === 'container' ? targets.ownerContainer : targets.ownerIndexedContainer
+          const destination = entry === 'direct' ? url : entry === 'embedded' ? targets.ownerStorage
+            : `${new URL('/browse.html', targets.serverRoot)}?uri=${encodeURIComponent(url)}`
+          await page.goto(destination, { waitUntil: 'domcontentloaded' })
+          if (entry === 'embedded') {
+            await page.locator(`folder-pane-container li[data-resource-id][about="<${url}>"] button.resource-open-button`).click()
+          }
+
+          const storage = page.locator('folder-pane-storage-header')
+          await expect(storage).toHaveCount(1)
+          await expect(storage).toBeVisible()
+          await expect(storage.getByRole('navigation', { name: 'Storage breadcrumb', exact: true })).toBeVisible()
+          const name = new URL(url).pathname.split('/').filter(Boolean).at(-1)!
+          await expect(storage.locator('[aria-current="page"]')).toHaveText(name)
+          const originalBreadcrumbs = await storage.locator('li').allTextContents()
+          const assertHeaders = async (fileHeader: boolean) => {
+            await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
+            await expect(storage).toBeVisible()
+            await expect(storage.locator('li')).toHaveText(originalBreadcrumbs)
+            if (width < 768) {
+              await expect(storage.locator('li').last()).toBeHidden()
+              await expect(storage.getByRole('navigation', { name: 'Storage breadcrumb', exact: true })
+                .getByRole('button')).toBeVisible()
+            } else {
+              await expect(storage.locator('[aria-current="page"]')).toBeVisible()
+            }
+            await expect(storage.locator('solid-ui-resource-actions-menu')).toHaveJSProperty('subjectUri', url)
+            await expect(storage.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
+            await expect(page.locator('solid-ui-file-explorer-header')).toHaveCount(fileHeader ? 1 : 0)
+            if (fileHeader) {
+              await expect(page.locator('solid-ui-file-explorer-header')).toBeVisible()
+              await expect(page.locator('solid-ui-file-explorer-header solid-ui-resource-actions-menu'))
+                .toHaveJSProperty('subjectUri', url)
+            }
+            if (entry !== 'browse') await expect(page.locator('solid-panes-header')).toBeVisible()
+            else {
+              await expect(page.locator('#PageHeader')).toBeVisible()
+              await expect(page.locator('solid-panes-header')).toHaveCount(0)
+            }
+          }
+
+          await assertHeaders(kind === 'file')
+          if (kind === 'application') {
+            await expect(page.getByRole('main', { name: 'Address Book', exact: true })).toBeVisible()
+          }
+          for (let cycle = 0; cycle < 2; cycle++) {
+            await selectResourcePane(page, 'folder-pane-storage-header', /^Source$/)
+            await expect(page.locator('[role="region"][aria-label^="Source pane for "]')).toHaveCount(1)
+            await assertHeaders(true)
+            await selectResourcePane(page, 'solid-ui-file-explorer-header', kind === 'file' ? /^Webpage$/ : /^Contents/)
+            if (kind === 'file') {
+              await expect(page.getByRole('heading', { name: 'Navigation E2E resource' })).toBeVisible()
+            } else {
+              await expect(folderContainer(page)).toBeVisible()
+            }
+            await assertHeaders(kind === 'file')
+          }
+        })
+      }
+    }
+  }
+
+  test('another person\'s public file retains storage navigation without Add', async ({ page }) => {
+    const targets = navigationTargets()
+    const url = new URL('profile/card', targets.otherStorage).toString()
+    await page.goto(targets.otherStorage, { waitUntil: 'domcontentloaded' })
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${new URL('profile/', targets.otherStorage)}>"] button.resource-open-button`).click()
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${url}>"] button.resource-open-button`).click()
+    const storage = page.locator('folder-pane-storage-header')
+    await expect(storage).toBeVisible()
+    await expect(storage.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0)
+    await selectResourcePane(page, 'folder-pane-storage-header', /^Source$/)
+    await expect(storage).toBeVisible()
+    await expect(page.locator('solid-ui-file-explorer-header')).toBeVisible()
+    await expect(storage.locator('solid-ui-resource-actions-menu')).toHaveJSProperty('subjectUri', url)
+    await expect(storage.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0)
+  })
+
+  for (const kind of ['file', 'container'] as const) {
+    test(`Add creates inside the active container while viewing a direct ${kind}`, async ({ page }) => {
+      const targets = navigationTargets()
+      const url = kind === 'file' ? targets.ownerResource : targets.ownerContainer
+      await page.goto(url, { waitUntil: 'domcontentloaded' })
+      const name = `navigation-created-${Date.now()}.txt`
+      const expectedUrl = new URL(name, kind === 'file' ? new URL('.', url) : url).toString()
+      const request = page.waitForRequest(request => request.method() === 'PUT' && request.url() === expectedUrl)
+      await page.locator('folder-pane-storage-header').getByRole('button', { name: 'Add', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'New File', exact: true }).click()
+      const dialog = page.locator('folder-pane-create-dialog')
+      await dialog.locator('input').fill(name)
+      await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+      await request
+      await expect(page.locator('solid-ui-file-explorer-header')).toBeVisible()
+      await expect(page.locator('folder-pane-storage-header [aria-current="page"]')).toHaveText(name)
+      await expect(page.locator('folder-pane-storage-header solid-ui-resource-actions-menu'))
+        .toHaveJSProperty('subjectUri', expectedUrl)
+    })
+  }
+})
+
+async function selectResourcePane (page: Page, header: string, label: RegExp): Promise<void> {
+  const actions = page.locator(`${header} solid-ui-resource-actions-menu`)
+  await actions.getByTitle('More options').click()
+  await actions.getByRole('menuitem', { name: label }).click()
+}
 
 function navigationTargets (): NavigationTargets {
   const runtime = getLocalRuntime() as ReturnType<typeof getLocalRuntime> & Record<string, string | undefined>
@@ -481,7 +605,7 @@ async function openLoggedIn (page: Page, url: string): Promise<void> {
 }
 
 function folderContainer (page: Page) {
-  return page.locator('folder-pane-container').getByRole('listbox', { name: 'Container resources' })
+  return page.locator('folder-pane-container ul.resource-grid, folder-pane-container ul.resource-list')
 }
 
 async function expectNoFileExplorerHeader (page: Page): Promise<void> {
@@ -529,7 +653,7 @@ async function expectSoloAccessDenied (page: Page): Promise<void> {
 }
 
 async function expectProfileView (page: Page): Promise<void> {
-  await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText(/\S/)
+  await expect(page.getByRole('region', { name: 'Bio', exact: true })).toBeVisible()
 }
 
 /** My own friends list has friend requests; someone else's shows the friends we have in common. */

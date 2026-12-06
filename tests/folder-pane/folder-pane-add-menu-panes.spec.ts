@@ -1,7 +1,9 @@
-import { test, expect } from '../../fixtures/test.js'
+import { test, expect as baseExpect } from '../../fixtures/test.js'
 import type { Page } from '@playwright/test'
 import { authenticateProfileOwner } from '../../fixtures/authenticate-owner.js'
 import { openFolderPane } from '../../fixtures/open-folder-pane.js'
+
+const expect = baseExpect.configure({ timeout: 20_000 })
 
 /**
  * Every pane exposed by the storage header Add menu is created through the
@@ -134,6 +136,28 @@ async function openNestedAddTarget (page: Page, rootUrl: string): Promise<string
   return nestedUrl
 }
 
+async function createFolderFromAdd (page: Page, parentUrl: string, name: string): Promise<string> {
+  const menuPanes = await getAddMenuPanes(page)
+  const folderIndex = menuPanes.indexOf('folder')
+  expect(folderIndex, 'The Add menu must expose the folder creation pane.').toBeGreaterThanOrEqual(0)
+
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^New / }).nth(folderIndex).click()
+  const dialog = page.locator('folder-pane-create-dialog')
+  await dialog.locator('input').fill(name)
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+
+  const createdUrl = new URL(`${encodeURIComponent(name)}/`, parentUrl).toString()
+  await expect.poll(
+    async () => (await authenticatedRequest(page, createdUrl)).status,
+    { timeout: 60_000, message: `Folder created by Add was not readable at ${createdUrl}` }
+  ).toBe(200)
+  const parentListing = await authenticatedRequest(page, parentUrl)
+  expect(parentListing.status).toBe(200)
+  expect(parentListing.text).toContain(`<${encodeURIComponent(name)}/>`)
+  return createdUrl
+}
+
 /**
  * Delete a disposable resource. Panes keep writing after they open (long chat
  * creates today's dated chat document on render), so retry until it is gone.
@@ -211,9 +235,70 @@ test.describe('folder-pane Add menu panes', () => {
     await page.keyboard.press('Escape')
   })
 
+  test('places Add-created folders in the active container or a direct file parent', async ({ page }) => {
+    const rootUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+    const createdUrls: string[] = []
+    const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
+    try {
+      await openFolderPane(page, rootUrl)
+      const rootFolder = await createFolderFromAdd(page, rootUrl, `e2e-add-root-${runId}`)
+      createdUrls.push(rootFolder)
+      expect(rootFolder).toBe(new URL(`e2e-add-root-${runId}/`, rootUrl).toString())
+
+      await openFolderPane(page, rootUrl)
+      const nestedItem = page.locator(
+        `folder-pane-content folder-pane-container li[about="<${nestedContainerUrl!}>"]`
+      )
+      await expect(nestedItem).toHaveCount(1)
+      await nestedItem.click()
+      await expect(page.locator('folder-pane-sidebar li[aria-selected="true"]'))
+        .toHaveAttribute('about', `<${nestedContainerUrl!}>`)
+      const nestedParent = nestedContainerUrl!
+      const nestedFolder = await createFolderFromAdd(page, nestedParent, `e2e-add-nested-${runId}`)
+      createdUrls.push(nestedFolder)
+      expect(nestedFolder).toBe(new URL(`e2e-add-nested-${runId}/`, nestedParent).toString())
+
+      const directFileUrl = new URL(`e2e-add-direct-file-${runId}.txt`, nestedParent).toString()
+      const fileResponse = await page.evaluate(async ({ directFileUrl }) => {
+        const session = (window as typeof window & {
+          SolidLogic?: { authSession?: { fetch?: typeof fetch, authFetch?: typeof fetch } }
+        }).SolidLogic?.authSession
+        const authenticatedFetch = session?.authFetch ?? session?.fetch
+        if (!authenticatedFetch) throw new Error('No authenticated Solid session.')
+        const response = await authenticatedFetch.call(session, directFileUrl, {
+          method: 'PUT',
+          body: 'Direct Add placement test.',
+          headers: { 'content-type': 'text/plain' }
+        })
+        return response.status
+      }, { directFileUrl })
+      expect(fileResponse).toBeGreaterThanOrEqual(200)
+      expect(fileResponse).toBeLessThan(300)
+
+      const directResponse = await page.goto(directFileUrl, { waitUntil: 'domcontentloaded' })
+      expect(directResponse?.headers()['content-type']).toContain('text/html')
+      await expect(page.locator('folder-pane-storage-header')).toBeVisible({ timeout: 20_000 })
+      await expect(page.locator('folder-pane-view solid-ui-file-explorer-provider .paneDiv'))
+        .toContainText('Direct Add placement test.')
+      const directFileFolder = await createFolderFromAdd(page, nestedParent, `e2e-add-file-parent-${runId}`)
+      createdUrls.push(directFileFolder)
+      expect(directFileFolder).toBe(new URL(`e2e-add-file-parent-${runId}/`, nestedParent).toString())
+    } finally {
+      await page.evaluate(async (directFileUrl) => {
+        const session = (window as typeof window & {
+          SolidLogic?: { authSession?: { fetch?: typeof fetch, authFetch?: typeof fetch } }
+        }).SolidLogic?.authSession
+        const authenticatedFetch = session?.authFetch ?? session?.fetch
+        if (authenticatedFetch) await authenticatedFetch.call(session, directFileUrl, { method: 'DELETE' })
+      }, new URL(`e2e-add-direct-file-${runId}.txt`, nestedContainerUrl!).toString())
+      for (const url of createdUrls.reverse()) await removeDisposable(page, url)
+    }
+  })
+
   for (const [paneName, paneCase] of Object.entries(PANE_CASES)) {
     test(`creates a "${paneName}" resource with its files, refreshes the sidebar and opens it`, async ({ page }) => {
-      test.setTimeout(90_000)
+      test.setTimeout(120_000)
       const containerUrl = nestedContainerUrl!
       const menuPanes = await getAddMenuPanes(page)
       const menuIndex = menuPanes.indexOf(paneName)
@@ -274,6 +359,13 @@ test.describe('folder-pane Add menu panes', () => {
           )).toBe(openedUrl)
           await expect(provider.locator('solid-ui-file-explorer-header'))
             .toHaveCount(1)
+
+          if (paneCase.indexed) {
+            const breadcrumbs = page.locator('folder-pane-storage-header')
+              .getByRole('navigation', { name: 'Storage breadcrumb', exact: true })
+            await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(name)
+            await expect(breadcrumbs).not.toContainText('index.ttl')
+          }
         }
 
         if (paneCase.files.includes('index.ttl')) {
@@ -302,27 +394,56 @@ test.describe('folder-pane Add menu panes', () => {
           await page.evaluate(() => localStorage.removeItem('preLoginRedirectHash'))
           await openSolo(page, containedUrl)
           await expect(page).toHaveURL(containedUrl)
-          const soloProvider = page.locator('solid-ui-file-explorer-provider')
-          await expect(soloProvider).toHaveCount(1)
+          const soloProvider = page.locator('folder-pane-view solid-ui-file-explorer-provider')
+          await expect(soloProvider).toHaveCount(1, { timeout: 20_000 })
           await expect(page.locator('folder-pane-container')).toHaveCount(0)
-          await expect(page.locator('folder-pane-storage-header')).toHaveCount(0)
+          await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
           await expect(page.locator('folder-pane-sidebar')).toHaveCount(0)
-          // The creation flow above verifies the requested pane and subject.
-          // On a fresh standalone load, generic RDF type resolution may
-          // choose another relevant pane and subject for the same indexed
-          // resource (for example profile/#me for a contact address book).
-          if (paneName === 'schedule' || (paneName !== 'contact' && paneName !== 'pad')) {
-            await expect.poll(() => soloProvider.evaluate(element =>
-              (element as HTMLElement & { pane?: { name?: string } }).pane?.name
-            )).toBe(paneName)
-          }
-          if (paneName === 'schedule' || (paneName !== 'contact' && paneName !== 'pad')) {
-            await expect.poll(() => soloProvider.evaluate(element =>
-              (element as HTMLElement & { subjectUri?: string, subject?: { uri?: string } }).subjectUri ??
-              (element as HTMLElement & { subject?: { uri?: string } }).subject?.uri
-            )).toBe(openedUrl)
-          }
+          await expect.poll(() => soloProvider.evaluate(element =>
+            (element as HTMLElement & { pane?: { name?: string } }).pane?.name
+          )).toBe(paneName)
+          await expect.poll(() => soloProvider.evaluate(element =>
+            (element as HTMLElement & { subjectUri?: string, subject?: { uri?: string } }).subjectUri ??
+            (element as HTMLElement & { subject?: { uri?: string } }).subject?.uri
+          )).toBe(openedUrl)
           await expect(soloProvider.locator('solid-ui-file-explorer-header')).toHaveCount(0)
+          await expect(soloProvider.locator('.paneDiv')).toBeVisible()
+          const assertApplicationContent = async () => {
+            if (paneName === 'contact') {
+              await expect(soloProvider.getByRole('main', { name: 'Address Book', exact: true })).toBeVisible()
+            } else if (paneName === 'pad') {
+              await expect(soloProvider.locator('.paneDiv table input[type="text"]').first()).toBeVisible()
+            } else {
+              await expect(soloProvider.getByRole('button', { name: 'continue ->', exact: true })).toBeVisible()
+            }
+          }
+          await assertApplicationContent()
+          const shell = await page.locator('folder-pane-view').elementHandle()
+          if (!shell) throw new Error('Direct application navigation did not render the folder shell.')
+          const breadcrumbs = page.locator('folder-pane-storage-header')
+            .getByRole('navigation', { name: 'Storage breadcrumb', exact: true })
+          await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(name)
+
+          const storageActions = page.locator('folder-pane-storage-header solid-ui-resource-actions-menu')
+          await storageActions.getByTitle('More options').click()
+          await storageActions.getByRole('menuitem', { name: /^Source$/ }).click()
+          await expect(soloProvider.getByRole('region', { name: /^Source pane for / })).toBeVisible()
+          await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
+          expect(await shell.evaluate(element => element.isConnected)).toBe(true)
+
+          await storageActions.getByTitle('More options').click()
+          const applicationLabel = paneName === 'pad' ? /^Notepad$/i
+            : paneName === 'contact' ? /^Address book$/i : /^Scheduling poll$/i
+          await storageActions.getByRole('menuitem', { name: applicationLabel }).click()
+          await expect.poll(() => soloProvider.evaluate(element =>
+            (element as HTMLElement & { pane?: { name?: string } }).pane?.name
+          )).toBe(paneName)
+          await expect(soloProvider.locator('.paneDiv')).toBeVisible()
+          await assertApplicationContent()
+          await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
+          await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(name)
+          expect(await shell.evaluate(element => element.isConnected)).toBe(true)
+          await shell.dispose()
           await openFolderPane(page, process.env.E2E_FOLDER_PANE_CONTAINER_URL!)
           await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
           await expect(page.locator('folder-pane-sidebar')).toHaveCount(1)

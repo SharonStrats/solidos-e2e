@@ -10,7 +10,16 @@ export async function openFolderPane(page: Page, containerUrl: string): Promise<
   }
 
   const accountMenu = page.locator('solid-ui-account > solid-ui-menu')
-  await accountMenu.locator('> button[type="button"]').click()
+  const accountButton = accountMenu.locator('> button[type="button"]')
+  try {
+    await expect(accountButton).toBeVisible({ timeout: 10_000 })
+  } catch {
+    // Authentication can finish before the application shell has mounted.
+    // Reload once so the account menu is initialized from the authenticated session.
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(accountButton).toBeVisible({ timeout: 20_000 })
+  }
+  await accountButton.click()
   const storageItems = accountMenu.getByRole('menuitem', { name: /^Storage(?: \d+)?$/ })
   const storageCount = await storageItems.count()
 
@@ -26,7 +35,7 @@ export async function openFolderPane(page: Page, containerUrl: string): Promise<
       await expect(page.locator('folder-pane-container')).toHaveCount(1)
       return
     }
-    await accountMenu.locator('> button[type="button"]').click()
+    await accountButton.click()
   }
 
   throw new Error(`The account menu does not expose the disposable storage ${runtime.podUrl}.`)

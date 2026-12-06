@@ -32,6 +32,7 @@ function seededProfileTurtle(webId: string, issuer: string, podUrl: string): str
     solid:preferredObjectPronoun "Them";
     pim:storage <${podUrl}>;
     pim:preferencesFile <${preferencesUrl}>;
+    solid:publicTypeIndex <${new URL('settings/publicTypeIndex.ttl', podUrl)}>;
     solid:oidcIssuer <${issuer}/>.
 
 <#e2e-github>

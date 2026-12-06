@@ -106,6 +106,7 @@ async function main () {
 
     const defaultTestFiles = [
       'tests/folder-pane/folder-pane-container.spec.ts',
+      'tests/folder-pane/folder-pane-direct-links.spec.ts',
       'tests/folder-pane/folder-pane-sidebar-tree.spec.ts',
       'tests/folder-pane/folder-pane-sidebar-collapse.spec.ts',
       'tests/folder-pane/folder-pane-sidebar-validation.spec.ts',
