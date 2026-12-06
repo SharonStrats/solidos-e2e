@@ -22,6 +22,7 @@ export type SlideshowFolderPaneCase = {
 }
 
 export type MobileFolderPaneCase = {
+  resourcePrefix: string
   lastResourceUrl: string
 }
 
@@ -195,6 +196,7 @@ export async function seedMobileFolderPaneCase (
   }
 
   return {
+    resourcePrefix: `folder-pane-mobile-scroll-${runId}-`,
     lastResourceUrl: new URL(names.at(-1)!, containerUrl).toString()
   }
 }

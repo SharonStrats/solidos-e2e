@@ -369,9 +369,9 @@ async function openManageAccessForResource (page: import('@playwright/test').Pag
   let parentUrl = root
   for (const segment of parentSegments) {
     parentUrl = new URL(`${segment}/`, parentUrl).toString()
-    await page.locator(`folder-pane-container [role="option"][about="<${parentUrl}>"]`).click()
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${parentUrl}>"] button.resource-open-button`).click()
   }
-  const resource = page.locator('folder-pane-container').locator(`[role="option"][about="<${resourceUrl}>"]`)
+  const resource = page.locator('folder-pane-container').locator(`li[data-resource-id][about="<${resourceUrl}>"]`)
   await expect(resource).toBeVisible()
   await resource.getByTitle('More options').click()
   if (container) {

@@ -2,6 +2,7 @@ import { test, expect } from '../../fixtures/test.js'
 import { loginOwnerFromPage } from '../../fixtures/authenticate-owner.js'
 import { getLocalRuntime } from '../../fixtures/local-runtime.js'
 import type { Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 
 const questionnaireBaseUrl = process.env.E2E_QUESTIONAIRE_BASE_URL || 'http://localhost:4200'
 
@@ -139,6 +140,188 @@ test.describe('questionnaire pane standalone flow', () => {
       .toHaveCount(0)
   })
 
+  test('creates a quiz in a new Pod folder and opens the questionnaire editor', async ({ page }) => {
+    test.setTimeout(90_000)
+    const pageUrl = `${questionnaireBaseUrl}/standalone/index.html`
+    await loginOwnerFromPage(page, pageUrl)
+    await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
+    const home = page.locator('questionaire-home')
+    await expect(home).toBeVisible({ timeout: 30_000 })
+
+    await page.getByRole('button', { name: 'My quizzes', exact: true }).click()
+    const createQuiz = home.getByRole('button', { name: 'Create Quiz', exact: true })
+    await expect(createQuiz).toBeEnabled()
+    await createQuiz.click()
+
+    const dialog = page.locator('questionaire-container-picker-dialog')
+    await expect(dialog).toBeAttached()
+    await expect(dialog.locator('solid-ui-dialog')).toBeAttached()
+    await expect(dialog.getByRole('dialog')).toBeVisible()
+    await expect(dialog.locator('h1')).toHaveText('Create quiz')
+    await expect(dialog.getByText('Current folder:', { exact: false })).toBeVisible()
+    await expect(dialog.getByLabel('quiz name', { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Create quiz', exact: true }).click()
+    await expect(dialog.getByRole('alert')).toHaveText('Enter a quiz name.')
+
+    const folderName = `e2e-folder-${Date.now()}`
+    await dialog.getByRole('button', { name: 'Create folder', exact: true }).click()
+    await dialog.getByLabel('Folder name', { exact: true }).fill(folderName)
+    await dialog.getByRole('button', { name: 'Create folder', exact: true }).click()
+    await expect(dialog.locator('.location')).toContainText(`${folderName}/`)
+    await dialog.getByRole('button', { name: 'Parent', exact: true }).click()
+    await dialog.getByRole('button', { name: folderName, exact: true }).click()
+    await expect(dialog.locator('.location')).toContainText(`${folderName}/`)
+
+    const quizName = `E2E Quiz ${Date.now()}`
+    await dialog.getByLabel('quiz name', { exact: true }).fill(quizName)
+    await dialog.getByRole('button', { name: 'Create quiz', exact: true }).click()
+
+    await expect(page.locator('questionaire-container-picker-dialog')).toHaveCount(0, { timeout: 30_000 })
+    await expect(page.locator('questionaire-pane-create-header')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('questionaire-pane-create-header h1')).toHaveText(quizName)
+    await expect(page.locator('questionaire-pane-create-header input[role="combobox"]')).toHaveValue('Quiz')
+    await expect.poll(() => page.locator('questionaire-provider').evaluate(element =>
+      (element as HTMLElement & { subject: { uri: string } }).subject.uri
+    )).toContain(`/${folderName}/${encodeURIComponent(quizName)}/index.ttl#this`)
+    await page.getByRole('button', { name: /Multiple Choice/ }).click()
+    await expect(page.locator('questionaire-pane-create-question-multiple-choice')).toBeVisible({ timeout: 30_000 })
+
+    const information = page.locator('questionnaire-information-dialog')
+    await page.getByRole('button', { name: 'Edit questionnaire instructions', exact: true }).click()
+    await expect(information.getByRole('dialog')).toBeVisible()
+    await expect(information.getByLabel('Questionnaire instructions')).toBeVisible()
+    await information.getByRole('button', { name: 'Close information', exact: true }).click()
+    await expect(information).toHaveCount(0)
+    await page.getByRole('button', { name: 'Edit questionnaire instructions', exact: true }).click()
+    await expect(information.getByRole('dialog')).toBeVisible()
+  })
+
+  test('supports typing throughout the multiline question field without a blue focus outline', async ({ page }) => {
+    await page.goto(`${questionnaireBaseUrl}/standalone/index.html`, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => Boolean(customElements.get('questionaire-pane-formatted-text-editor')))
+    await page.evaluate(() => {
+      const card = document.createElement('div')
+      card.dataset.testid = 'question-editor-fixture'
+      const root = card.attachShadow({ mode: 'open' })
+      root.append(document.createElement('questionaire-pane-formatted-text-editor'))
+      document.body.append(card)
+    })
+
+    const editor = page.getByTestId('question-editor-fixture').locator('questionaire-pane-formatted-text-editor')
+    const editable = editor.getByRole('textbox')
+    const editingArea = await editable.boundingBox()
+    expect(editingArea!.height).toBeGreaterThanOrEqual(128)
+    const borderBeforeFocus = await editor.evaluate(element => getComputedStyle(element).borderColor)
+    await editor.click({ position: { x: 60, y: 100 } })
+    await expect(editable).toBeFocused()
+    await page.keyboard.type('What is the correct answer?')
+    await page.keyboard.press('Shift+Enter')
+    await page.keyboard.type('Explain your choice.')
+    await expect(editable).toHaveText('What is the correct answer?\nExplain your choice.')
+    await expect.poll(() => editor.evaluate(element =>
+      (element as HTMLElement & { value: string }).value
+    )).toBe('What is the correct answer?\nExplain your choice.')
+    await expect(editable).toHaveCSS('outline-style', 'none')
+    await expect(editable).toHaveCSS('box-shadow', 'none')
+    await expect(editor).toHaveCSS('border-color', borderBeforeFocus)
+  })
+
+  test('drops a HEIC photo without MIME metadata and uploads a browser-readable JPEG', async ({ page }) => {
+    // MIT-licensed fixture: https://github.com/alexcorvi/heic2any/blob/master/demo/1.heic
+    const fixture = readFileSync(new URL('../fixtures/questionaire-pane/sample.heic', import.meta.url)).toString('base64')
+    await page.goto(`${questionnaireBaseUrl}/standalone/index.html`, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => Boolean(customElements.get('questionaire-pane-create-question-image-upload')))
+    await page.evaluate(async () => {
+      const rdfUrl = '/node_modules/.vite/deps/rdflib.js'
+      const { graph, sym } = await import(rdfUrl)
+      const store = graph()
+      const uploader = document.createElement('questionaire-pane-create-question-image-upload')
+      uploader.dataset.testid = 'heic-drop-fixture'
+      store.fetcher = {
+        _fetch: async (uri: string, options: RequestInit) => {
+          const file = options.body
+          if (!(file instanceof File)) throw new Error('Expected an image file upload')
+          uploader.dataset.uploadName = file.name
+          uploader.dataset.uploadType = file.type
+          uploader.dataset.uploadMethod = String(options.method)
+          uploader.dataset.uploadUri = uri
+          return new Response(null, { status: 201 })
+        },
+        load: async () => {}
+      }
+      store.updater = { update: async () => {} }
+      Object.assign(uploader, {
+        questionaire: { store, subject: sym('https://pod.example/quiz/index.ttl#this'), acl: null },
+        question: sym('https://pod.example/quiz/draft/questions/q1.ttl#this')
+      })
+      document.body.append(uploader)
+    })
+    const uploader = page.getByTestId('heic-drop-fixture')
+    await expect(uploader.locator('input[type="file"]')).toBeVisible()
+    const transfer = await page.evaluateHandle(encoded => {
+      const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0))
+      const data = new DataTransfer()
+      data.items.add(new File([bytes], 'IMG_8202.heic'))
+      return data
+    }, fixture)
+    await uploader.locator('.questionaire-pane-create-question-image-upload-control').dispatchEvent('drop', { dataTransfer: transfer })
+    await transfer.dispose()
+    await expect(uploader).toHaveAttribute('data-upload-name', 'IMG_8202.jpg', { timeout: 30_000 })
+    await expect(uploader).toHaveAttribute('data-upload-type', 'image/jpeg')
+    await expect(uploader).toHaveAttribute('data-upload-method', 'PUT')
+    await expect(uploader).toHaveAttribute('data-upload-uri', 'https://pod.example/quiz/images/IMG_8202.jpg')
+    await expect(uploader.getByRole('alert')).toHaveCount(0)
+    await expect(uploader.locator('.questionaire-pane-create-question-image-upload')).toHaveAttribute('aria-busy', 'false')
+    await expect.poll(() => uploader.locator('img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await expect(uploader.locator('.questionaire-pane-question-image-preview span')).toHaveText('IMG_8202.jpg')
+  })
+
+  test('opens and cancels questionnaire creation from My questionnaires', async ({ page }) => {
+    test.setTimeout(90_000)
+    const pageUrl = `${questionnaireBaseUrl}/standalone/index.html`
+    await loginOwnerFromPage(page, pageUrl)
+    await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
+    const home = page.locator('questionaire-home')
+    await expect(home).toBeVisible({ timeout: 30_000 })
+    await home.getByRole('button', { name: 'My questionnaires', exact: true }).click()
+    await home.getByRole('button', { name: 'Create Questionnaire', exact: true }).click()
+    const dialog = page.locator('questionaire-container-picker-dialog')
+    await expect(dialog.getByRole('dialog')).toBeVisible()
+    await expect(dialog.getByLabel('quiz name', { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(home.getByRole('heading', { name: 'My questionnaires', exact: true })).toBeVisible()
+  })
+
+  test('creates a survey and opens the editor with Survey format', async ({ page }) => {
+    test.setTimeout(90_000)
+    const pageUrl = `${questionnaireBaseUrl}/standalone/index.html`
+    await loginOwnerFromPage(page, pageUrl)
+    await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
+    const home = page.locator('questionaire-home')
+    await expect(home).toBeVisible({ timeout: 30_000 })
+
+    await expect.poll(() => home.evaluate(element =>
+      (element as HTMLElement & { workspaceReady: boolean }).workspaceReady
+    ), { timeout: 60_000 }).toBe(true)
+    await page.getByRole('button', { name: 'My surveys', exact: true }).click()
+    await page.getByRole('button', { name: 'Create Survey', exact: true }).click()
+
+    const dialog = page.locator('questionaire-container-picker-dialog')
+    await expect(dialog).toBeAttached()
+    await expect(dialog.locator('h1')).toHaveText('Create survey')
+    const surveyName = `E2E Survey ${Date.now()}`
+    await dialog.getByLabel('survey name', { exact: true }).fill(surveyName)
+    await dialog.getByRole('button', { name: 'Create survey', exact: true }).click()
+
+    await expect(page.locator('questionaire-container-picker-dialog')).toHaveCount(0, { timeout: 30_000 })
+    const header = page.locator('questionaire-pane-create-header')
+    await expect(header).toBeVisible({ timeout: 30_000 })
+    await expect(header.locator('h1')).toHaveText(surveyName)
+    await expect(header.locator('solid-ui-combobox.questionaire-pane-create-header-format input[role="combobox"]'))
+      .toHaveValue('Survey')
+  })
+
   test('uses dropdown navigation on mobile and keeps the Pokémon clear of the Home copy', async ({ page }) => {
     const pageUrl = `${questionnaireBaseUrl}/standalone/index.html`
     await page.setViewportSize({ width: 355, height: 767 })
@@ -212,7 +395,7 @@ test.describe('questionnaire pane standalone flow', () => {
     await expect(home.getByRole('heading', { name: 'My quizzes', exact: true })).toBeVisible()
   })
 
-  test('shows only quizzes and study cards in My quizzes and returns to Home', async ({ page }) => {
+  test('keeps quizzes, study cards, surveys and questionnaires in separate sections', async ({ page }) => {
     const pageUrl = `${questionnaireBaseUrl}/standalone/index.html`
     await loginOwnerFromPage(page, pageUrl)
     await page.goto(pageUrl, { waitUntil: 'domcontentloaded' })
@@ -222,11 +405,23 @@ test.describe('questionnaire pane standalone flow', () => {
     const myQuizzes = page.locator('questionaire-home .questionaire-home-my-quizzes')
     await expect(myQuizzes.getByRole('heading', { name: 'My quizzes', exact: true })).toBeVisible()
     await expect(myQuizzes.getByRole('heading', { name: 'Quizzes to take' })).toBeVisible()
-    await expect(myQuizzes.getByRole('heading', { name: 'Study cards' })).toBeVisible()
-    await expect(myQuizzes.locator(':scope > questionaire-take-section, :scope > questionaire-study-cards-section')).toHaveCount(2)
+    await expect(myQuizzes.locator('questionaire-study-cards-section')).toHaveCount(0)
+    await expect(myQuizzes.getByRole('button', { name: 'Create Quiz', exact: true })).toBeVisible()
+
+    await page.getByRole('button', { name: 'My study cards', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'My study cards', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Generate Study Cards', exact: true })).toBeVisible()
+    await expect(page.locator('questionaire-study-cards-section')).toBeVisible()
+
+    await page.getByRole('button', { name: 'My surveys', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'My surveys', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Create Survey', exact: true })).toBeVisible()
+
+    await page.getByRole('button', { name: 'My questionnaires', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'My questionnaires', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Create Questionnaire', exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: 'Home', exact: true }).click()
-    await expect(myQuizzes).toHaveCount(0)
     await expect(page.locator('questionaire-home')).toBeVisible()
   })
 
@@ -468,7 +663,8 @@ test.describe('questionnaire pane standalone flow', () => {
     await page.getByRole('button', { name: 'Back to questionnaires' }).click()
     await page.reload()
     await expect(page.locator('questionaire-home')).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'My quizzes', exact: true }).click()
+    await page.getByRole('button', { name: 'My study cards', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'My study cards' })).toBeVisible()
     await page.getByRole('button', { name: 'Open notes study cards' }).click()
     await expect(page.locator('.study-card-player')).toBeVisible()
     await expect(page.locator('.study-card-player')).toContainText('2 saved cards')

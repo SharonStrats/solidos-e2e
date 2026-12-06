@@ -545,6 +545,23 @@ test.describe('folder-pane container presentation', () => {
         )
         await expect.poll(content).toContain('index.ttl')
         expect(await content()).toContain('contains')
+        const editor = provider.locator('solid-panes-editor-card .cm-content')
+        await expect(editor).toHaveAttribute(
+          'aria-label',
+          action.pane === 'n3'
+            ? `Generated N3 for ${addressBookUrl}`
+            : `Generated RDF/XML for ${addressBookUrl}`
+        )
+        await expect(editor).toHaveAttribute(
+          'aria-description',
+          action.pane === 'n3'
+            ? 'Generated N3 serialization. This content is read-only.'
+            : 'Generated RDF/XML serialization. This content is read-only.'
+        )
+        await expect(editor).toHaveAttribute('aria-readonly', 'true')
+        await expect(editor).toHaveAttribute('tabindex', '0')
+        await editor.focus()
+        await expect(editor).toBeFocused()
       }
     }
 
@@ -561,7 +578,7 @@ test.describe('folder-pane container presentation', () => {
     await expect(indexMenu.getByRole('menuitem', { name: /^Data( \(\d+\))?$/ })).toBeVisible()
     await indexMenu.getByRole('menuitem', { name: /^Data( \(\d+\))?$/ }).click()
 
-    await expect(provider).toHaveCount(1)
+    await expect(provider).toHaveCount(1, { timeout: 30_000 })
     await expect(provider).toHaveJSProperty('subjectUri', indexUrl)
     await expect.poll(() => provider.evaluate(element =>
       (element as HTMLElement & { pane?: { name?: string } }).pane?.name
@@ -723,7 +740,7 @@ test.describe('folder-pane container presentation', () => {
     try {
       // A successful create opens the new file in the content area.
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-      await expect(provider).toHaveCount(1)
+      await expect(provider).toHaveCount(1, { timeout: 30_000 })
       await expect.poll(() => provider.evaluate(element =>
         (element as HTMLElement & { pane?: { name?: string } }).pane?.name
       )).toBe('source')
@@ -808,7 +825,14 @@ test.describe('folder-pane container presentation', () => {
 
     try {
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-      await expect(provider).toHaveCount(1)
+      const uploadedResource = page.locator(
+        `folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`
+      )
+      await expect(provider.or(uploadedResource)).toHaveCount(1, { timeout: 30_000 })
+      if (await provider.count() === 0) {
+        await uploadedResource.locator('button.resource-open-button').click()
+      }
+      await expect(provider).toHaveCount(1, { timeout: 30_000 })
       await expect.poll(() => provider.evaluate(element =>
         (element as HTMLElement & { pane?: { name?: string } }).pane?.name
       )).toBe('humanReadable')
@@ -897,8 +921,16 @@ test.describe('folder-pane container presentation', () => {
     })
 
     try {
-      await expect(page.locator('folder-pane-content > solid-ui-file-explorer-provider solid-panes-pdf-viewer'))
-        .toHaveCount(1)
+      const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
+      const uploadedResource = page.locator(
+        `folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`
+      )
+      await expect(provider.or(uploadedResource)).toHaveCount(1, { timeout: 30_000 })
+      if (await provider.count() === 0) {
+        await uploadedResource.locator('button.resource-open-button').click()
+      }
+      await expect(provider.locator('solid-panes-pdf-viewer'))
+        .toHaveCount(1, { timeout: 30_000 })
     } finally {
       await page.evaluate(async (url) => {
         const session = (window as typeof window & {

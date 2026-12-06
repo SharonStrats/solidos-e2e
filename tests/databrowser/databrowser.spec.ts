@@ -76,8 +76,8 @@ test.describe('authenticated mashlib databrowser', () => {
     await page.goto(seed.containerUrl, { waitUntil: 'domcontentloaded' })
     await expect(page.locator('#MainContent')).toBeVisible()
     await expect(
-      page.getByRole('listbox', { name: 'Container resources' })
-        .locator('[role="option"]', { hasText: 'resource.ttl' })
+      page.locator('folder-pane-container ul.resource-grid, folder-pane-container ul.resource-list')
+        .locator('li[data-resource-id]', { hasText: 'resource.ttl' })
     ).toBeVisible()
 
     await page.goto(seed.documentUrl, { waitUntil: 'domcontentloaded' })

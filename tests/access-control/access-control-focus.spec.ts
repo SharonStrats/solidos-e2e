@@ -223,8 +223,8 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect(comboboxes(page).nth(0)).toHaveAccessibleName('Add person, group or software agent URL.')
     await expect(comboboxes(page).nth(1)).toHaveAccessibleName('Access role for added people')
     await expect(comboboxes(page).nth(2)).toHaveAccessibleName('Search access grants')
-    await expect(comboboxes(page).nth(-2)).toHaveAccessibleName('Access role for logged-in users')
-    await expect(comboboxes(page).nth(-1)).toHaveAccessibleName('Access role for anyone with the link')
+    await expect(comboboxes(page).nth(-2)).toHaveAccessibleName('Access role for logged-in users (Folder and Contents)')
+    await expect(comboboxes(page).nth(-1)).toHaveAccessibleName('Access role for anyone with the link (Folder and Contents)')
 
     await expect(page.getByRole('button', { name: 'Copy Link' })).toHaveCount(1)
     await expect(page.getByRole('button', { name: 'More information about Anyone logged in' })).toHaveCount(1)
@@ -573,6 +573,12 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     const general = page.locator('solid-ui-access-control-general-access')
     await expect(general.locator('.access-scope-select')).toHaveCount(2)
     await expect(general.locator('.access-grants-general-info-button')).toHaveCount(2)
+    await expect(general.locator('.access-role-select--authenticated input').first())
+      .toHaveAccessibleName('Access role for logged-in users (Folder and Contents)')
+    await expect(general.locator('.access-role-select--public input').first())
+      .toHaveAccessibleName('Access role for anyone with the link (Folder and Contents)')
+    await expect(general.locator('.access-scope-select input').first())
+      .toHaveAccessibleName('Access scope for logged-in users (Folder and Contents)')
     await expect(general.locator('.access-role-select--authenticated solid-ui-combobox-option')).not.toContainText(['Owner', 'Admin'])
     await expect(general.locator('.access-role-select--public solid-ui-combobox-option')).not.toContainText(['Owner', 'Admin'])
 
@@ -758,6 +764,75 @@ test.describe('access-control dialog keyboard focus and reflow', () => {
     await expect(dialog(page)).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => (window as unknown as { __accessControlLastScope: string }).__accessControlLastScope))
       .toBe('folder+contents')
+  })
+
+  test('saves one Owner grant covering both the folder and its contents', async ({ page }) => {
+    await resetAcl(page)
+    await page.keyboard.press('Escape')
+    await openFolderAccess(page)
+    await addSubject(page, subjectCases[0], 'Owner')
+
+    const state = await saveAndReadState(page) as {
+      grants: Array<{ agent: string[], mode: string[], accessTo?: string[], default?: string[] }>
+    }
+    const ownerGrant = state.grants.find(grant => grant.agent.includes(subjectCases[0].value))
+    expect(ownerGrant).toEqual(expect.objectContaining({
+      mode: ['Read', 'Write', 'Control'],
+      accessTo: ['http://127.0.0.1:3101/shared-folder/'],
+      default: ['http://127.0.0.1:3101/shared-folder/']
+    }))
+  })
+
+  test('allows restoring an existing elevated General Access role', async ({ page }) => {
+    await resetAcl(page)
+    await page.keyboard.press('Escape')
+    await openFolderAccess(page)
+    await page.locator('solid-ui-access-control-modal').evaluate((modal: HTMLElement & {
+      accessGrants: Array<Record<string, unknown>>
+    }) => {
+      const folder = `${location.origin}/shared-folder/`
+      modal.accessGrants = [{
+        agent: [],
+        agentClass: ['http://www.w3.org/ns/auth/acl#AuthenticatedAgent'],
+        agentGroup: [],
+        origin: [],
+        accessTo: [folder],
+        default: [folder],
+        mode: ['Read', 'Write', 'Control']
+      }]
+    })
+
+    const authenticatedRole = page.locator(
+      'solid-ui-access-control-general-access .access-role-select--authenticated input'
+    ).first()
+    await expect(authenticatedRole).toHaveValue('Owner')
+    await selectVisibleOption(page, authenticatedRole, 'Editor')
+    await expect(authenticatedRole).toHaveValue('Editor')
+    await selectVisibleOption(page, authenticatedRole, 'Owner')
+    await expect(authenticatedRole).toHaveValue('Owner')
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(dialog(page)).toHaveCount(0)
+  })
+
+  test('blocks Advanced exit saves after a save failure', async ({ page }) => {
+    await resetAcl(page)
+    await page.keyboard.press('Escape')
+    await openFolderAccess(page)
+    const advanced = page.getByRole('switch', { name: 'Advanced', exact: true })
+    await advanced.click()
+    await addSubject(page, subjectCases[0], 'Viewer')
+    await page.evaluate(() => {
+      (window as unknown as { __accessControlFailNextGrant: boolean }).__accessControlFailNextGrant = true
+    })
+
+    await advanced.click()
+    const confirmation = page.locator('solid-ui-advanced-sharing-exit-confirmation')
+    await confirmation.getByRole('button', { name: 'Save Changes', exact: true }).click()
+
+    await expect(page.getByText('Some access changes could not be saved')).toBeVisible()
+    await expect(advanced).toHaveAttribute('aria-checked', 'true')
+    await expect(confirmation).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Save Changes', exact: true })).toBeDisabled()
   })
 
   for (const scenario of [

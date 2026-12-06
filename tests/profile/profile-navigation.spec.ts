@@ -44,7 +44,7 @@ test.describe('profile navigation and friendship flows', () => {
 
     for (const item of storageItems) {
       await selectAccountItem(page, item)
-      await expect(page.locator('folder-pane-container').getByRole('listbox', { name: 'Container resources' })).toBeVisible()
+      await expect(page.locator('folder-pane-container ul.resource-grid, folder-pane-container ul.resource-list')).toBeVisible()
       await expectNavigationState(page, { paneName: 'folder', paneUri: runtime.podUrl })
     }
 

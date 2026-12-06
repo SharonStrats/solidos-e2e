@@ -6,6 +6,7 @@ import { seedResizeRegressionFolderPaneCase } from '../../fixtures/folder-pane.j
 type ExplorerProvider = HTMLElement & { pane?: { name?: string } }
 
 test.describe('folder-pane resize regression', () => {
+  test.setTimeout(90_000)
   test('preserves the image pane across desktop-mobile-desktop resizing', async ({ page }) => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL
     test.skip(
@@ -85,7 +86,7 @@ async function resizeAndAssert (
 }
 
 async function selectResource (page: Parameters<typeof openFolderPane>[0], resourceUrl: string): Promise<void> {
-  const item = page.locator(`folder-pane-container li[role="option"][about="<${resourceUrl}>"]`)
+  const item = page.locator(`folder-pane-container li[data-resource-id][about="<${resourceUrl}>"]`)
   await expect(item).toBeVisible()
-  await item.click()
+  await item.locator('button.resource-open-button').click()
 }

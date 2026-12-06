@@ -19,6 +19,8 @@ type PaneCase = {
   opened: (name: string) => string
   /** Indexed panes render the container's index.ttl#this without the explorer header. */
   indexed: boolean
+  /** Application views such as schedule details also omit a nested explorer header. */
+  explorerHeader: boolean
   name: (runId: string) => string
   /** Pane expected to render the result when the minting pane has no render(). */
   renderedPane?: string
@@ -29,6 +31,7 @@ const indexedPane = (files: string[] = ['index.ttl']): PaneCase => ({
   contained: name => `${encodeURIComponent(name)}/`,
   opened: name => `${encodeURIComponent(name)}/index.ttl#this`,
   indexed: true,
+  explorerHeader: false,
   name: runId => `e2e-add-${runId}`
 })
 
@@ -45,6 +48,7 @@ const PANE_CASES: Record<string, PaneCase> = {
     contained: name => `${encodeURIComponent(name)}/`,
     opened: name => `${encodeURIComponent(name)}/details.ttl#event`,
     indexed: false,
+    explorerHeader: false,
     name: runId => `e2e-add-${runId}`
   },
   Dokieli: {
@@ -52,6 +56,7 @@ const PANE_CASES: Record<string, PaneCase> = {
     contained: name => `${encodeURIComponent(name)}.html`,
     opened: name => `${encodeURIComponent(name)}.html`,
     indexed: false,
+    explorerHeader: true,
     renderedPane: 'humanReadable',
     name: runId => `e2e-add-${runId}`
   },
@@ -60,6 +65,7 @@ const PANE_CASES: Record<string, PaneCase> = {
     contained: name => `${encodeURIComponent(name)}/`,
     opened: name => `${encodeURIComponent(name)}/`,
     indexed: false,
+    explorerHeader: true,
     name: runId => `e2e-add-${runId}`
   },
   source: {
@@ -67,6 +73,7 @@ const PANE_CASES: Record<string, PaneCase> = {
     contained: name => encodeURIComponent(name),
     opened: name => encodeURIComponent(name),
     indexed: false,
+    explorerHeader: true,
     name: runId => `e2e-add-${runId}.ttl`
   }
 }
@@ -358,7 +365,7 @@ test.describe('folder-pane Add menu panes', () => {
             (element as HTMLElement & { subject?: { uri?: string } }).subject?.uri
           )).toBe(openedUrl)
           await expect(provider.locator('solid-ui-file-explorer-header'))
-            .toHaveCount(1)
+            .toHaveCount(paneCase.explorerHeader ? 1 : 0)
 
           if (paneCase.indexed) {
             const breadcrumbs = page.locator('folder-pane-storage-header')

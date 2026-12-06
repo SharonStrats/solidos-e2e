@@ -30,7 +30,7 @@ test.describe('folder-pane resource selection', () => {
     await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(rootLabel)
 
     for (const [index, levelUrl] of nested.levels.entries()) {
-      await page.locator(`folder-pane-container li[role="option"][about="<${levelUrl}>"]`).click()
+      await page.locator(`folder-pane-container li[data-resource-id][about="<${levelUrl}>"] button.resource-open-button`).click()
 
       const expectedLabels = [rootLabel, ...nested.levels.slice(0, index + 1).map(url =>
         new URL(url).pathname.split('/').filter(Boolean).at(-1) || url
@@ -45,11 +45,11 @@ test.describe('folder-pane resource selection', () => {
     const parentLabel = new URL(nested.levels[1]).pathname.split('/').filter(Boolean).at(-1)!
     await breadcrumbs.getByRole('button', { name: parentLabel, exact: true }).click()
     await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(parentLabel)
-    await expect(page.locator(`folder-pane-container li[role="option"][about="<${nested.levels[2]}>"]`)).toHaveCount(1)
+    await expect(page.locator(`folder-pane-container li[data-resource-id][about="<${nested.levels[2]}>"]`)).toHaveCount(1)
 
     await breadcrumbs.getByRole('button', { name: rootLabel, exact: true }).click()
     await expect(breadcrumbs.locator('[aria-current="page"]')).toHaveText(rootLabel)
-    await expect(page.locator(`folder-pane-container li[role="option"][about="<${nested.levels[0]}>"]`)).toHaveCount(1)
+    await expect(page.locator(`folder-pane-container li[data-resource-id][about="<${nested.levels[0]}>"]`)).toHaveCount(1)
   })
 
   test('opens each configured representative resource through the folder flow', async ({ page }) => {
@@ -67,6 +67,8 @@ test.describe('folder-pane resource selection', () => {
 
     await authenticateProfileOwner(page)
     await openFolderPane(page, containerUrl)
+    const viewControls = page.locator('folder-pane-storage-header .folder-pane-storage-header-view-controls')
+    await expect(viewControls).toBeVisible()
     const cases = await seedRepresentativeFolderPaneCases(page, containerUrl)
     await page.reload({ waitUntil: 'domcontentloaded' })
     const registeredPaneNames = await getSeedablePaneNames(page, containerUrl)
@@ -90,15 +92,19 @@ test.describe('folder-pane resource selection', () => {
 
       // The about URI is the resource identity exposed by folder-pane, rather than
       // a presentation label which can change with localization.
-      const resource = page.locator(`folder-pane-container li[role="option"][about="<${resourceCase.resourceUrl}>"]`)
+      const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${resourceCase.resourceUrl}>"]`)
       await expect(resource, `Resource is not listed in ${containerUrl}: ${resourceCase.resourceUrl}`).toBeVisible()
-      await resource.click()
+      await resource.locator('button.resource-open-button').click()
 
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
       await expect(provider, `Expected ${resourceCase.paneName} for ${resourceCase.resourceUrl}`).toHaveCount(1)
       await expect.poll(async () => provider.evaluate((element) =>
         (element as HTMLElement & { pane?: { name?: string } }).pane?.name || null
       )).toBe(resourceCase.paneName)
+      await expect(
+        viewControls,
+        `Grid/list controls should be hidden while viewing the ${resourceCase.paneName} pane`
+      ).toBeHidden()
       if (resourceCase.paneName === 'source') {
         await expect(provider.locator('source-pane-source-editor-card .cm-editor')).toBeVisible()
         await expect(provider.locator('source-pane-source-editor-card .cm-content')).toContainText('export const seeded = true')
@@ -121,9 +127,9 @@ test.describe('folder-pane resource selection', () => {
 
     for (const resource of resources) {
       await openFolderPane(page, containerUrl)
-      const item = page.locator(`folder-pane-container li[role="option"][about="<${resource.url}>"]`)
+      const item = page.locator(`folder-pane-container li[data-resource-id][about="<${resource.url}>"]`)
       await expect(item, `Expected ${resource.url} to be listed`).toHaveCount(1)
-      await item.click()
+      await item.locator('button.resource-open-button').click()
 
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
       await expect(provider).toHaveCount(1)
@@ -156,9 +162,9 @@ test.describe('folder-pane resource selection', () => {
 
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
-    const item = page.locator(`folder-pane-container li[role="option"][about="<${sourceCase.resourceUrl}>"]`)
+    const item = page.locator(`folder-pane-container li[data-resource-id][about="<${sourceCase.resourceUrl}>"]`)
     await expect(item).toHaveCount(1)
-    await item.click()
+    await item.locator('button.resource-open-button').click()
 
     const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
     await expect(provider).toHaveCount(1)
@@ -178,6 +184,8 @@ test.describe('folder-pane resource selection', () => {
     await content.press('End')
     await content.pressSequentially('  ')
     await expect.poll(() => content.textContent()).toMatch(/\t| {2}/)
+    await expect(provider.locator('solid-ui-file-explorer-header .dirtyIndicator'))
+      .toHaveText('Unsaved')
 
     await content.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
     await content.pressSequentially('export const seeded = false\n')
@@ -187,6 +195,8 @@ test.describe('folder-pane resource selection', () => {
       .toContain('export const seeded = false')
     await expect(editor.locator('.sourcePaneSaveButton')).toHaveCount(0)
     await expect(content).toHaveAttribute('contenteditable', 'false')
+    await expect(content).toHaveAttribute('tabindex', '0')
+    await expect(provider.locator('solid-ui-file-explorer-header .dirtyIndicator')).toHaveCount(0)
     await expect(provider.locator('solid-ui-error-state')).toHaveCount(0)
 
   })
@@ -211,7 +221,7 @@ test.describe('folder-pane resource selection', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
 
-    const item = page.locator(`folder-pane-container li[role="option"][about="<${sourceCase.resourceUrl}>"]`)
+    const item = page.locator(`folder-pane-container li[data-resource-id][about="<${sourceCase.resourceUrl}>"]`)
     await expect(item).toBeVisible()
     await item.getByTitle('More options').click()
     const resourceMenu = item.locator('solid-ui-resource-actions-menu')
@@ -288,7 +298,7 @@ test.describe('folder-pane resource selection', () => {
 
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
-    const item = page.locator(`folder-pane-container li[role="option"][about="<${sourceCase.resourceUrl}>"]`)
+    const item = page.locator(`folder-pane-container li[data-resource-id][about="<${sourceCase.resourceUrl}>"]`)
     await expect(item).toBeVisible()
     await item.getByTitle('More options').click()
     const resourceMenu = item.locator('solid-ui-resource-actions-menu')
@@ -309,13 +319,14 @@ test.describe('folder-pane resource selection', () => {
     await editor.locator('.sourcePaneSaveButton').click()
     await expect(editor.locator('.sourcePaneSaveButton')).toHaveCount(0)
     await expect(content).toHaveAttribute('contenteditable', 'false')
+    await expect(content).toHaveAttribute('tabindex', '0')
     await expect(content).toContainText('export const seeded = afterReopen')
     await expect.poll(() => readAuthenticatedResource(page, sourceCase.resourceUrl))
       .toContain('export const seeded = afterReopen')
 
     await provider.getByTitle('Back').click()
     await expect(page.locator('folder-pane-content > folder-pane-container')).toHaveCount(1)
-    const reopenedItem = page.locator(`folder-pane-container li[role="option"][about="<${sourceCase.resourceUrl}>"]`)
+    const reopenedItem = page.locator(`folder-pane-container li[data-resource-id][about="<${sourceCase.resourceUrl}>"]`)
     await reopenedItem.getByTitle('More options').click()
     await reopenedItem.locator('solid-ui-resource-actions-menu')
       .getByRole('menuitem', { name: /source/i }).click()
@@ -326,6 +337,7 @@ test.describe('folder-pane resource selection', () => {
     await expect(reopenedEditor.locator('.cm-content')).toContainText('export const seeded = afterReopen')
     await expect(reopenedEditor.locator('.cm-content')).not.toContainText('export const seeded = true')
     await expect(reopenedEditor.locator('.cm-content')).toHaveAttribute('contenteditable', 'false')
+    await expect(reopenedEditor.locator('.cm-content')).toHaveAttribute('tabindex', '0')
 
     await headerMenu.getByTitle('More options').click()
     await headerMenu.getByRole('menuitem', { name: 'Edit', exact: true }).click()

@@ -60,9 +60,9 @@ test.describe('folder-pane slideshow', () => {
 
     await page.goto(containerUrl, { waitUntil: 'domcontentloaded' })
     await expect(page.locator('folder-pane-container')).toBeVisible()
-    const imageResource = page.locator(`folder-pane-container li[role="option"][about="<${imageUrl}>"]`)
+    const imageResource = page.locator(`folder-pane-container li[data-resource-id][about="<${imageUrl}>"]`)
     await expect(imageResource).toBeVisible()
-    await imageResource.click()
+    await imageResource.locator('button.resource-open-button').click()
     const imageProvider = page.locator('folder-pane-view solid-ui-file-explorer-provider')
     await expect.poll(() => imageProvider.evaluate((element: ExplorerProvider) => element.pane?.name || null))
       .toBe('image')
@@ -101,13 +101,13 @@ test.describe('folder-pane slideshow', () => {
         if (view === 'list') {
           await page.locator('folder-pane-storage-header solid-ui-button[aria-label="List view"]').click()
         }
-        const resource = page.locator(`folder-pane-container [role="option"][about="<${slideshow.containerUrl}>"]`)
+        const resource = page.locator(`folder-pane-container [data-resource-id][about="<${slideshow.containerUrl}>"]`)
         await expect(resource).toBeVisible()
         await resource.getByTitle('More options').click()
         await expectContentsAndSlideshow(resource)
         await expect(page.getByRole('menuitem', { name: 'Manage Access', exact: true })).toBeVisible()
         await page.keyboard.press('Escape')
-        await resource.click()
+        await resource.locator('button.resource-open-button').click()
 
         await expect(page.locator('folder-pane-content > folder-pane-container')).toBeVisible()
         await expect(page.locator('folder-pane-content .bss-slides')).toHaveCount(0)
@@ -173,14 +173,14 @@ test.describe('folder-pane slideshow', () => {
       if (view === 'list') {
         await header.locator('solid-ui-button[aria-label="List view"]').click()
       }
-      const resource = page.locator(`folder-pane-container [role="option"][about="<${indexedUrl}>"]`)
+      const resource = page.locator(`folder-pane-container [data-resource-id][about="<${indexedUrl}>"]`)
       await expect(resource).toBeVisible()
       await resource.getByTitle('More options').click()
       const rowContents = resource.getByRole('menuitem', { name: /^Contents( \(\d+\))?$/ })
       await expect(rowContents).toBeVisible()
       const rowLabels = (await resource.locator('solid-ui-menu-item').allTextContents()).map(label => label.trim())
       await page.keyboard.press('Escape')
-      await resource.click()
+      await resource.locator('button.resource-open-button').click()
       await header.getByTitle('More options').click()
       await expect(header.getByRole('menuitem', { name: /^Contents( \(\d+\))?$/ })).toBeVisible()
       await expect.poll(async () => (await header.locator('solid-ui-resource-actions-menu solid-ui-menu-item').allTextContents()).map(label => label.trim()))

@@ -32,7 +32,7 @@ test.describe.skip('folder-pane storage search', () => {
   }
 
   function options (page: import('@playwright/test').Page) {
-    return page.locator('folder-pane-container li[role="option"]')
+    return page.locator('folder-pane-container li[data-resource-id]')
   }
 
   test('exposes the storage-header search input and filters resources case-insensitively', async ({ page }) => {
@@ -62,9 +62,9 @@ test.describe.skip('folder-pane storage search', () => {
 
   test('selects a resource from filtered results and clears the search', async ({ page }) => {
     await searchInput(page).fill('Beta')
-    const result = page.locator(`folder-pane-container li[role="option"][about="<${searchCase.betaUrl}>"]`)
+    const result = page.locator(`folder-pane-container li[data-resource-id][about="<${searchCase.betaUrl}>"]`)
     await expect(result).toHaveCount(1)
-    await result.click()
+    await result.locator('button.resource-open-button').click()
 
     await expect(searchInput(page)).toHaveValue('')
     await expect(page.locator('folder-pane-content > solid-ui-file-explorer-provider')).toHaveCount(1)

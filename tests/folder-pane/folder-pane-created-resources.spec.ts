@@ -53,7 +53,7 @@ test.describe('folder-pane created resources', () => {
       await authenticateProfileOwner(page)
       await openFolderPane(page, containerUrl)
       for (const resource of created) {
-        const options = page.locator('folder-pane-container li[role="option"]')
+        const options = page.locator('folder-pane-container li[data-resource-id]')
         await expect.poll(() => options.evaluateAll((items, documentUrl) =>
           items.findIndex((item) => item.getAttribute('about') === `<${documentUrl}>`),
         resource.documentUrl)).toBeGreaterThanOrEqual(0)
@@ -61,7 +61,7 @@ test.describe('folder-pane created resources', () => {
           items.findIndex((item) => item.getAttribute('about') === `<${documentUrl}>`),
         resource.documentUrl)
         expect(resourceIndex, `Created resource is not listed: ${resource.documentUrl}`).toBeGreaterThanOrEqual(0)
-        await options.nth(resourceIndex).click()
+        await options.nth(resourceIndex).locator('button.resource-open-button').click()
         await expect(page.locator('folder-pane-sidebar li[aria-selected="true"]'))
           .toHaveAttribute('about', `<${resource.documentUrl}>`)
         await page.locator('folder-pane-sidebar li[aria-label="Home"] > .resource-row').click()

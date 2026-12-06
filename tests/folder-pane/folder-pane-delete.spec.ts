@@ -53,9 +53,9 @@ test.describe('folder-pane deletion', () => {
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await openFolderPane(page, containerUrl)
-      const resource = page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)
+      const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`)
       await expect(resource).toBeVisible()
-      await resource.click()
+      await resource.locator('button.resource-open-button').click()
 
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
       await expect(provider).toHaveCount(1)
@@ -126,9 +126,9 @@ test.describe('folder-pane deletion', () => {
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await openFolderPane(page, containerUrl)
-      const resource = page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)
+      const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`)
       await expect(resource).toBeVisible()
-      await resource.click()
+      await resource.locator('button.resource-open-button').click()
 
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
       await expect(provider).toHaveCount(1)

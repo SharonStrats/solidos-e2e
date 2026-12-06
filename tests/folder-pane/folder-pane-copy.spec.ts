@@ -96,7 +96,7 @@ test.describe.skip('folder-pane URL copies', () => {
 
       await page.reload({ waitUntil: 'domcontentloaded' })
       await expect(page.locator('folder-pane-container')).toBeVisible()
-      const keptCopy = page.locator('folder-pane-container li[role="option"][about*="same-copy-"]')
+      const keptCopy = page.locator('folder-pane-container li[data-resource-id][about*="same-copy-"]')
       await expect(keptCopy).toBeVisible()
       const keptCopyAbout = await keptCopy.getAttribute('about')
       expect(keptCopyAbout).toBeTruthy()
@@ -162,7 +162,7 @@ test.describe.skip('folder-pane URL copies', () => {
 
       await page.reload({ waitUntil: 'domcontentloaded' })
       await expect(page.locator('folder-pane-container')).toBeVisible()
-      const copiedFolder = page.locator('folder-pane-container li[role="option"][about*="folder-copy-"]')
+      const copiedFolder = page.locator('folder-pane-container li[data-resource-id][about*="folder-copy-"]')
       await expect(copiedFolder).toBeVisible()
       const copiedFolderAbout = await copiedFolder.getAttribute('about')
       expect(copiedFolderAbout).toBeTruthy()

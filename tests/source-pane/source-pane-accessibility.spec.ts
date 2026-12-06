@@ -28,7 +28,7 @@ test.describe('Source-pane accessibility', () => {
 
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
-    await page.locator(`folder-pane-container li[role="option"][about="<${sourceCase.resourceUrl}>"]`).click()
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${sourceCase.resourceUrl}>"] button.resource-open-button`).click()
 
     const editor = page.locator('source-pane-source-editor-card')
     await expect(editor.locator('.cm-editor')).toBeVisible()

@@ -33,7 +33,11 @@ test.describe('folder-pane accessibility', () => {
   test('passes axe for the populated desktop folder pane', async ({ page }) => {
     await expect(page.locator('folder-pane-sidebar')).toBeVisible()
     await expect(page.getByRole('tree')).toBeVisible()
-    await expect(page.getByRole('listbox', { name: 'Container resources' })).toBeVisible()
+    await expect(page.locator('folder-pane-container ul.resource-grid, folder-pane-container ul.resource-list')).toBeVisible()
+    const resources = page.locator('folder-pane-container li[data-resource-id]')
+    await expect(resources.first().locator('button.resource-open-button')).toBeVisible()
+    await expect(resources.first().locator('button.resource-open-button')).toHaveAttribute('aria-label', /^Open /)
+    await expect(resources.first().locator('.resource-actions-menu')).toHaveCount(1)
     await expectFolderPaneAxeClean(page)
   })
 

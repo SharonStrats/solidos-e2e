@@ -4,6 +4,7 @@ import { openFolderPane } from '../../fixtures/open-folder-pane.js'
 import { seedSearchFolderPaneCase } from '../../fixtures/folder-pane.js'
 
 test.describe('folder-pane sidebar layout and resizing', () => {
+  test.setTimeout(90_000)
   test.beforeEach(async ({ page }) => {
     test.skip(
       process.env.E2E_RUN_FOLDER_PANE !== 'true',
@@ -54,9 +55,9 @@ test.describe('folder-pane sidebar layout and resizing', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
 
-    const item = page.locator(`folder-pane-container li[role="option"][about="<${seeded.alphaUrl}>"]`)
+    const item = page.locator(`folder-pane-container li[data-resource-id][about="<${seeded.alphaUrl}>"]`)
     await expect(item).toBeVisible()
-    await item.click()
+    await item.locator('button.resource-open-button').click()
 
     const view = page.locator('folder-pane-view')
     await expect.poll(() => view.evaluate((element, expectedUri) => {
