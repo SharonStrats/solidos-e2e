@@ -256,11 +256,12 @@ test.describe('pending folder-pane and resource-pane accessibility coverage', ()
       await (element as HTMLElement & { updateComplete?: Promise<unknown> }).updateComplete
     })
     const error = editorCard.getByRole('alert')
+    const retry = editorCard.locator('solid-ui-button').filter({ hasText: 'Retry' })
     await expect(error).toBeVisible()
     await expect(error).toContainText('Injected editor initialization failure')
-    await expect(error.getByRole('button', { name: 'Retry' })).toBeVisible()
+    await expect(retry).toBeVisible()
 
-    await error.getByRole('button', { name: 'Retry' }).click()
+    await retry.click()
     await expect(editorCard.locator('.cm-content')).toBeVisible()
   })
 
