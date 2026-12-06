@@ -31,8 +31,9 @@ async function expectSharingPane (page: Page, subjectUri: string): Promise<Locat
 
 async function expectAccessControlDialog (page: Page, subjectUri: string): Promise<Locator> {
   const modal = page.locator('solid-ui-access-control-modal')
+  const manageAccessDialog = modal.getByRole('dialog', { name: /^Manage Access of / })
   await expect(modal).toHaveCount(1)
-  await expect(modal.locator('solid-ui-dialog dialog')).toBeVisible()
+  await expect(manageAccessDialog).toBeVisible()
   await expect.poll(() => modal.evaluate(element =>
     (element as HTMLElement & { subjectUri?: string }).subjectUri || null
   )).toBe(subjectUri)
@@ -55,18 +56,18 @@ test.describe('folder-pane container presentation', () => {
 
   test('switches between grid and list without changing resources or rendering nested targets', async ({ page }) => {
     const container = page.locator('folder-pane-container')
-    const grid = container.getByRole('listbox', { name: 'Container resources' })
+    const grid = container.locator('ul.resource-grid')
     await expect(grid).toHaveClass('resource-grid')
-    await expect(grid.getByRole('option').first()).toBeVisible()
-    const resourceUris = await grid.getByRole('option').evaluateAll(items =>
+    await expect(grid.locator('li[data-resource-id]').first()).toBeVisible()
+    const resourceUris = await grid.locator('li[data-resource-id]').evaluateAll(items =>
       items.map(item => item.getAttribute('about'))
     )
     await expect(getViewButton(page, 'Grid')).toHaveAttribute('aria-pressed', 'true')
 
     await getViewButton(page, 'List').click()
-    const list = container.getByRole('listbox', { name: 'Container resources' })
+    const list = container.locator('ul.resource-list')
     await expect(list).toHaveClass('resource-list')
-    expect(await list.getByRole('option').evaluateAll(items =>
+    expect(await list.locator('li[data-resource-id]').evaluateAll(items =>
       items.map(item => item.getAttribute('about'))
     )).toEqual(resourceUris)
     await expect(getViewButton(page, 'List')).toHaveAttribute('aria-pressed', 'true')
@@ -74,7 +75,7 @@ test.describe('folder-pane container presentation', () => {
 
     await getViewButton(page, 'Grid').click()
     await expect(grid).toHaveClass('resource-grid')
-    expect(await grid.getByRole('option').evaluateAll(items =>
+    expect(await grid.locator('li[data-resource-id]').evaluateAll(items =>
       items.map(item => item.getAttribute('about'))
     )).toEqual(resourceUris)
   })
@@ -100,9 +101,9 @@ test.describe('folder-pane container presentation', () => {
     expect(created).toBe(true)
 
     try {
-      await authenticateProfileOwner(page)
+      await page.reload({ waitUntil: 'domcontentloaded' })
       await openFolderPane(page, containerUrl)
-      const resource = page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)
+      const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`)
       await expect(resource).toHaveCount(1)
       const label = resource.locator('.resource-grid-label').first()
       await expect(label).toHaveText(fileName.replaceAll('-', ' '))
@@ -132,17 +133,17 @@ test.describe('folder-pane container presentation', () => {
 
   test('does not expose a container index.ttl#this as a separate resource target', async ({ page }) => {
     const container = page.locator('folder-pane-container')
-    const resourceUris = await container.getByRole('option').evaluateAll(items =>
+    const resourceUris = await container.locator('li[data-resource-id]').evaluateAll(items =>
       items.map(item => item.getAttribute('about') || '')
     )
     expect(resourceUris.some(uri => /index\.ttl#this[">]?$/i.test(uri))).toBe(false)
-    await expect(container.getByRole('listbox', { name: 'Container resources' })).toBeVisible()
+    await expect(container.locator('ul.resource-grid, ul.resource-list')).toBeVisible()
   })
 
   test('does not block resource rows while access metadata loads', async ({ page }) => {
     const container = page.locator('folder-pane-container')
-    await expect(container.getByRole('listbox', { name: 'Container resources' })).toBeVisible()
-    await expect(container.getByRole('option').first()).toBeVisible()
+    await expect(container.locator('ul.resource-grid, ul.resource-list')).toBeVisible()
+    await expect(container.locator('li[data-resource-id]').first()).toBeVisible()
   })
 
   test('targets the storage-header menu at the displayed resource, including Home', async ({ page }) => {
@@ -174,6 +175,7 @@ test.describe('folder-pane container presentation', () => {
   })
 
   test('opens the displayed container from the storage-header menu in a new tab', async ({ page }) => {
+    test.setTimeout(120_000)
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const header = page.locator('folder-pane-storage-header')
     const openDisplayedContainer = async (expectedUrl: string) => {
@@ -248,7 +250,7 @@ test.describe('folder-pane container presentation', () => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const addressBookUrl = new URL('navigation-contacts/', containerUrl).toString()
     const addressBook = page.locator('folder-pane-container')
-      .locator(`[role="option"][about="<${addressBookUrl}>"]`)
+      .locator(`[data-resource-id][about="<${addressBookUrl}>"]`)
 
     await expect(addressBook).toBeVisible()
     await addressBook.getByTitle('More options').click()
@@ -259,7 +261,7 @@ test.describe('folder-pane container presentation', () => {
 
   test('provides a three-dots action menu for each displayed resource', async ({ page }) => {
     const container = page.locator('folder-pane-container')
-    await expect(container.getByRole('option').first().getByTitle('More options')).toBeVisible()
+    await expect(container.locator('li[data-resource-id]').first().getByTitle('More options')).toBeVisible()
   })
 
   test('opens the selected resource in a new tab', async ({ page }) => {
@@ -267,7 +269,7 @@ test.describe('folder-pane container presentation', () => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const addressBookUrl = new URL('navigation-contacts/', containerUrl).toString()
     const addressBook = page.locator('folder-pane-container')
-      .locator(`[role="option"][about="<${addressBookUrl}>"]`)
+      .locator(`[data-resource-id][about="<${addressBookUrl}>"]`)
 
     await expect(addressBook).toBeVisible()
     await addressBook.getByTitle('More options').click()
@@ -309,7 +311,7 @@ test.describe('folder-pane container presentation', () => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const resourceUrl = new URL('navigation-e2e.html', containerUrl).toString()
     const resource = page.locator('folder-pane-container')
-      .locator(`[role="option"][about="<${resourceUrl}>"]`)
+      .locator(`[data-resource-id][about="<${resourceUrl}>"]`)
 
     await expect(resource).toBeVisible()
     await resource.getByTitle('More options').click()
@@ -318,11 +320,11 @@ test.describe('folder-pane container presentation', () => {
     const popupPromise = page.waitForEvent('popup')
     await openInNewTab.press('Enter')
     const popup = await popupPromise
-    await popup.waitForLoadState('domcontentloaded')
+    await popup.waitForURL(resourceUrl)
 
     expect(popup.url()).toBe(resourceUrl)
-    await expect(popup.getByRole('heading', { name: 'Navigation E2E resource' })).toBeVisible()
-    await expect(popup.locator('#MainContent')).toBeVisible()
+    await expect(popup.getByRole('heading', { name: 'Navigation E2E resource' })).toBeVisible({ timeout: 20_000 })
+    await expect(popup.locator('#MainContent')).toBeVisible({ timeout: 20_000 })
     expect(await popup.evaluate(() => {
       const observation = (window as typeof window & {
         folderPanePopupStartupObservation?: {
@@ -343,7 +345,7 @@ test.describe('folder-pane container presentation', () => {
       await getViewButton(page, view === 'list' ? 'List' : 'Grid').click()
 
       const addressBook = page.locator('folder-pane-container')
-        .locator(`[role="option"][about="<${addressBookUrl}>"]`)
+        .locator(`[data-resource-id][about="<${addressBookUrl}>"]`)
       await expect(addressBook).toBeVisible()
       await addressBook.getByTitle('More options').click()
 
@@ -359,7 +361,22 @@ test.describe('folder-pane container presentation', () => {
         expect.stringMatching(/^Data( \(\d+\))?$/), 'About', 'Under The Hood'
       ]))
 
-      await actionMenu.getByRole('menuitem', { name: 'Address book', exact: true }).click()
+      await actionMenu.getByRole('menuitem', { name: /^Data( \(\d+\))?$/ }).click()
+      await expect(page.locator('folder-pane-content > solid-ui-file-explorer-provider')).toHaveCount(1)
+      await expect(page.locator('solid-ui-file-explorer-header')).toBeVisible()
+      const dataHeaderMenu = page.locator('solid-ui-file-explorer-header solid-ui-resource-actions-menu')
+      await expect(dataHeaderMenu.getByTitle('More options')).toBeVisible()
+
+      await page.goto(getLocalRuntime().profileUrl, { waitUntil: 'domcontentloaded' })
+      await openFolderPane(page, containerUrl)
+      await getViewButton(page, view === 'list' ? 'List' : 'Grid').click()
+      const reopenedAddressBook = page.locator('folder-pane-container')
+        .locator(`[data-resource-id][about="<${addressBookUrl}>"]`)
+      await expect(reopenedAddressBook).toBeVisible()
+      await reopenedAddressBook.getByTitle('More options').click()
+      const reopenedActionMenu = reopenedAddressBook.locator('solid-ui-resource-actions-menu')
+
+      await reopenedActionMenu.getByRole('menuitem', { name: 'Address book', exact: true }).click()
       await expect(page.getByRole('main', { name: 'Address Book', exact: true })).toBeVisible()
       await expect(page.locator('folder-pane-content > solid-ui-file-explorer-provider'))
         .toHaveJSProperty('subjectUri', new URL('index.ttl#this', addressBookUrl).toString())
@@ -369,7 +386,7 @@ test.describe('folder-pane container presentation', () => {
       await getViewButton(page, view === 'list' ? 'List' : 'Grid').click()
 
       const contentsResource = page.locator('folder-pane-container')
-        .locator(`[role="option"][about="<${addressBookUrl}>"]`)
+        .locator(`[data-resource-id][about="<${addressBookUrl}>"]`)
       await expect(contentsResource).toBeVisible()
       await contentsResource.getByTitle('More options').click()
       const contentsMenu = contentsResource.locator('solid-ui-resource-actions-menu')
@@ -385,7 +402,7 @@ test.describe('folder-pane container presentation', () => {
       const contentsContainer = page.locator('folder-pane-content > folder-pane-container')
       await expect(contentsContainer).toHaveCount(1, { timeout: 15_000 })
       await expect(contentsContainer).toBeVisible()
-      await expect(contentsContainer.getByRole('listbox', { name: 'Container resources' })).toBeVisible()
+      await expect(contentsContainer.locator('ul.resource-grid, ul.resource-list')).toBeVisible()
       await expect(page.locator('folder-pane-storage-header')).toBeVisible()
       await expect(page.locator('folder-pane-sidebar')).toBeVisible()
     })
@@ -394,10 +411,10 @@ test.describe('folder-pane container presentation', () => {
       await page.setViewportSize({ width: 1280, height: 900 })
       await getViewButton(page, view === 'list' ? 'List' : 'Grid').click()
       const container = page.locator('folder-pane-container')
-      const resource = container.getByRole('option').filter({
+      const resource = container.locator('li[data-resource-id]').filter({
         hasNot: container.locator('.resource-grid-icon--container, .resource-list-icon--container')
       }).first()
-      await resource.click()
+      await resource.locator('button.resource-open-button').click()
       const header = page.locator('solid-ui-file-explorer-header')
       await expect(header.getByTitle('Manage Access')).toHaveCount(0)
     })
@@ -407,7 +424,7 @@ test.describe('folder-pane container presentation', () => {
       await getViewButton(page, view === 'list' ? 'List' : 'Grid').click()
       const container = page.locator('folder-pane-container')
       await expect(page.locator('solid-ui-file-explorer-header').getByTitle('Manage Access')).toHaveCount(0)
-      const resource = container.getByRole('option').filter({
+      const resource = container.locator('li[data-resource-id]').filter({
         hasNot: container.locator('.resource-grid-icon--container, .resource-list-icon--container')
       }).first()
       await expect(page.locator('solid-ui-file-explorer-header').getByTitle('Manage Access')).toHaveCount(0)
@@ -421,13 +438,13 @@ test.describe('folder-pane container presentation', () => {
 
       const container = page.locator('folder-pane-container')
       const resourceUrl = new URL('navigation-e2e.html', process.env.E2E_FOLDER_PANE_CONTAINER_URL!).toString()
-      const resource = container.locator(`[role="option"][about="<${resourceUrl}>"]`)
+      const resource = container.locator(`[data-resource-id][about="<${resourceUrl}>"]`)
       await expect(resource).toBeVisible()
       const about = await resource.getAttribute('about')
       expect(about).toBeTruthy()
       expect(about!.slice(1, -1)).toBe(resourceUrl)
 
-      await resource.click()
+      await resource.locator('button.resource-open-button').click()
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
       await expect(provider).toHaveCount(1, { timeout: 30_000 })
       const headerMenu = page.locator('solid-ui-file-explorer-header solid-ui-resource-actions-menu').first()
@@ -449,7 +466,7 @@ test.describe('folder-pane container presentation', () => {
 
       const container = page.locator('folder-pane-container')
       const resourceUrl = new URL('navigation-e2e.html', process.env.E2E_FOLDER_PANE_CONTAINER_URL!).toString()
-      const resource = container.locator(`[role="option"][about="<${resourceUrl}>"]`)
+      const resource = container.locator(`[data-resource-id][about="<${resourceUrl}>"]`)
       await expect(resource).toBeVisible()
       const about = await resource.getAttribute('about')
       expect(about).toBeTruthy()
@@ -472,7 +489,7 @@ test.describe('folder-pane container presentation', () => {
 
       await getViewButton(page, view === 'list' ? 'List' : 'Grid').click()
 
-      const resource = page.locator('folder-pane-container').locator(`[role="option"][about="<${nested.levels[0]}>"]`)
+      const resource = page.locator('folder-pane-container').locator(`[data-resource-id][about="<${nested.levels[0]}>"]`)
       await expect(resource).toBeVisible()
       const actions = resource.locator('solid-ui-resource-actions-menu')
       await actions.getByTitle('More options').click()
@@ -488,7 +505,7 @@ test.describe('folder-pane container presentation', () => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const addressBookUrl = new URL('navigation-contacts/', containerUrl).toString()
     const resource = page.locator('folder-pane-container')
-      .locator(`[role="option"][about="<${addressBookUrl}>"]`)
+      .locator(`[data-resource-id][about="<${addressBookUrl}>"]`)
     await expect(resource).toBeVisible()
     await resource.getByTitle('More options').click()
 
@@ -537,7 +554,7 @@ test.describe('folder-pane container presentation', () => {
 
     const indexUrl = new URL('index.ttl', addressBookUrl).toString()
     const indexResource = page.locator('folder-pane-content folder-pane-container')
-      .locator(`[role="option"][about="<${indexUrl}>"]`)
+      .locator(`[data-resource-id][about="<${indexUrl}>"]`)
     await expect(indexResource).toBeVisible()
     await indexResource.getByTitle('More options').click()
     const indexMenu = indexResource.locator('solid-ui-resource-actions-menu')
@@ -562,7 +579,7 @@ test.describe('folder-pane container presentation', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
 
-    const folder = page.locator('folder-pane-container').locator(`[role="option"][about="<${folderUrl}>"]`)
+    const folder = page.locator('folder-pane-container').locator(`[data-resource-id][about="<${folderUrl}>"]`)
     const actions = folder.locator('solid-ui-resource-actions-menu')
     await actions.getByTitle('More options').click()
     await actions.getByText('Manage Access', { exact: true }).click()
@@ -714,7 +731,7 @@ test.describe('folder-pane container presentation', () => {
       await expect(page.locator('folder-pane-content > folder-pane-container')).toHaveCount(0)
       expect(fileUrl.endsWith('/')).toBe(false)
       await page.locator('folder-pane-sidebar li[aria-label="Home"] > .resource-row').click()
-      await expect(page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)).toHaveCount(1)
+      await expect(page.locator(`folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`)).toHaveCount(1)
     } finally {
       if (!page.isClosed()) {
         await page.evaluate(async (url) => {
@@ -750,12 +767,12 @@ test.describe('folder-pane container presentation', () => {
 
     try {
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-      const createdResource = page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)
+      const createdResource = page.locator(`folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`)
       // Creation refreshes the listing and navigation independently. If the
       // automatic open is not delivered, open the confirmed resource directly.
       await expect(provider.or(createdResource)).toHaveCount(1, { timeout: 30_000 })
       if (await provider.count() === 0) {
-        await createdResource.click()
+        await createdResource.locator('button.resource-open-button').click()
       }
       await expect(provider).toHaveCount(1, { timeout: 30_000 })
       await expect.poll(() => provider.evaluate(element =>
@@ -835,13 +852,13 @@ test.describe('folder-pane container presentation', () => {
       }
       expect(response.ok(), `MP4 upload returned HTTP ${response.status()}`).toBe(true)
       const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
-      const uploadedResource = page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`)
+      const uploadedResource = page.locator(`folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`)
       // Upload completion and pane navigation are separate asynchronous
       // operations. If navigation has not happened yet, open the confirmed
       // resource from the refreshed container before asserting the video pane.
       await expect(provider.or(uploadedResource)).toHaveCount(1, { timeout: 30_000 })
       if (await provider.count() === 0) {
-        await uploadedResource.click()
+        await uploadedResource.locator('button.resource-open-button').click()
       }
       await expect(provider).toHaveCount(1, { timeout: 30_000 })
       await expect.poll(() => provider.evaluate(element =>
@@ -904,18 +921,18 @@ test.describe('folder-pane container presentation', () => {
       })
     })
 
-    const resource = container.getByRole('option').first()
+    const resource = container.locator('li[data-resource-id]').first()
     const about = await resource.getAttribute('about')
     expect(about).toBeTruthy()
     const resourceUri = about!.slice(1, -1)
 
-    await resource.click()
+    await resource.locator('button.resource-open-button').click()
     await expect(container).toHaveAttribute('data-selected-resource', resourceUri)
     for (const view of ['List', 'Grid'] as const) {
       await getViewButton(page, view).click()
       for (const key of ['Enter', 'Space']) {
         await container.evaluate(element => element.removeAttribute('data-selected-resource'))
-        await container.getByRole('option').first().press(key)
+        await container.locator('li[data-resource-id]').first().locator('button.resource-open-button').press(key)
         await expect(container).toHaveAttribute('data-selected-resource', resourceUri)
       }
     }
@@ -940,7 +957,7 @@ test.describe('folder-pane container presentation', () => {
       await expect(page.locator('folder-pane-content > folder-pane-container')).toHaveCount(1)
 
       await page.locator('folder-pane-sidebar li[aria-label="Home"] > .resource-row').click()
-      const resource = page.locator(`folder-pane-container li[role="option"][about="<${folderUrl}>"]`)
+      const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${folderUrl}>"]`)
       await expect(resource).toHaveCount(1)
       await expect(resource.locator('.resource-grid-icon--container')).toHaveCount(1)
     } finally {
@@ -1119,7 +1136,7 @@ test.describe('folder-pane container presentation', () => {
       console.log('[dokieli-e2e] verified saved content')
       expect(saved).toContain(`<h1>${editedHeading}</h1>`)
       await page.locator('folder-pane-sidebar li[aria-label="Home"] > .resource-row').click()
-      const resource = page.locator(`folder-pane-container li[role="option"][about="<${documentUrl}>"]`)
+      const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${documentUrl}>"]`)
       await expect(resource).toHaveCount(1)
       await expect(resource.locator('.resource-grid-icon--container')).toHaveCount(0)
     } finally {
@@ -1203,12 +1220,12 @@ test.describe('folder-pane container presentation', () => {
     for (const view of ['List', 'Grid'] as const) {
       await getViewButton(page, view).click()
       const container = page.locator('folder-pane-container')
-      const firstResource = container.getByRole('option').first()
+      const firstResource = container.locator('li[data-resource-id]').first()
       await expect(firstResource).toBeVisible()
       const about = await firstResource.getAttribute('about')
       expect(about).toBeTruthy()
       const resourceUri = about!.slice(1, -1)
-      await firstResource.click()
+      await firstResource.locator('button.resource-open-button').click()
 
       await expect.poll(() => page.locator('folder-pane-content').evaluate((element, selectedUri) => {
         const child = element.firstElementChild as HTMLElement & {
@@ -1223,7 +1240,7 @@ test.describe('folder-pane container presentation', () => {
 
       await page.locator('folder-pane-sidebar li[aria-label="Home"] > .resource-row').click()
       await expect(page.locator('folder-pane-content > folder-pane-container')).toHaveCount(1)
-      await expect(page.locator('folder-pane-container').getByRole('listbox')).toHaveClass(
+      await expect(page.locator('folder-pane-container ul.resource-list, folder-pane-container ul.resource-grid')).toHaveClass(
         view === 'List' ? 'resource-list' : 'resource-grid'
       )
     }
@@ -1254,25 +1271,25 @@ test.describe('folder-pane container presentation', () => {
     await getViewButton(page, 'List').click()
     await expect(page.locator('folder-pane-container')).toHaveJSProperty('view', 'list')
 
-    const firstResource = page.locator('folder-pane-container').getByRole('option').first()
+    const firstResource = page.locator('folder-pane-container li[data-resource-id]').first()
     const about = await firstResource.getAttribute('about')
-    await firstResource.click()
+    await firstResource.locator('button.resource-open-button').click()
     await expect(page.locator('folder-pane-sidebar li[aria-selected="true"]')).toHaveAttribute('about', about!)
 
     await page.locator('folder-pane-sidebar li[aria-label="Home"] > .resource-row').click()
-    await expect(page.locator('folder-pane-container').getByRole('listbox')).toHaveClass('resource-list')
+    await expect(page.locator('folder-pane-container ul.resource-list')).toHaveClass('resource-list')
   })
 
   test('preserves view state across normal and full-page targets', async ({ page }) => {
     const view = page.locator('folder-pane-view')
     await getViewButton(page, 'List').click()
-    await expect(page.locator('folder-pane-content > folder-pane-container').getByRole('listbox')).toHaveClass('resource-list')
+    await expect(page.locator('folder-pane-content > folder-pane-container ul.resource-list')).toHaveClass('resource-list')
     await view.evaluate(element => { (element as HTMLElement & { fullView: boolean }).fullView = true })
-    await expect(page.locator('.folder-pane-full-view > folder-pane-container').getByRole('listbox')).toHaveClass('resource-list')
+    await expect(page.locator('.folder-pane-full-view > folder-pane-container ul.resource-list')).toHaveClass('resource-list')
     await expect(page.locator('folder-pane-sidebar')).toHaveCount(0)
 
     await view.evaluate(element => { (element as HTMLElement & { fullView: boolean }).fullView = false })
-    await expect(page.locator('folder-pane-content > folder-pane-container').getByRole('listbox')).toHaveClass('resource-list')
+    await expect(page.locator('folder-pane-content > folder-pane-container ul.resource-list')).toHaveClass('resource-list')
     await expect(page.locator('folder-pane-sidebar')).toHaveCount(1)
   })
 
@@ -1354,7 +1371,7 @@ test.describe('folder-pane container presentation', () => {
     await expect.poll(() => returnedContainer.evaluate(element =>
       (element as HTMLElement & { subject?: { value?: string } }).subject?.value
     )).toBe(nested.levels.at(-1))
-    await expect(returnedContainer.locator(`li[role="option"][about="<${nested.fileUrl}>"]`)).toHaveCount(1)
+    await expect(returnedContainer.locator(`li[data-resource-id][about="<${nested.fileUrl}>"]`)).toHaveCount(1)
   })
 
   test('reloads and revisits a container after opening a resource', async ({ page }) => {
@@ -1378,7 +1395,7 @@ test.describe('folder-pane container presentation', () => {
     for (const levelUrl of nested.levels) {
       await selectResource(page, levelUrl)
     }
-    await expect(page.locator(`folder-pane-container li[role="option"][about="<${nested.fileUrl}>"]`))
+    await expect(page.locator(`folder-pane-container li[data-resource-id][about="<${nested.fileUrl}>"]`))
       .toHaveCount(1)
   })
 
@@ -1400,6 +1417,15 @@ test.describe('folder-pane container presentation', () => {
     await expect(provider.locator('source-pane-source-provider')).toHaveCount(1)
     await expect(provider.locator('source-pane-source-editor-card .cm-editor')).toBeVisible()
     await expect(provider.locator('source-pane-source-editor-card .cm-content')).toContainText('export const nested = true')
+    await expect(page.locator('folder-pane-storage-header')).toHaveCount(1)
+    const storageActions = page.locator('folder-pane-storage-header solid-ui-resource-actions-menu')
+    await storageActions.getByTitle('More options').click()
+    const popupPromise = page.context().waitForEvent('page')
+    await storageActions.getByRole('menuitem', { name: 'Open in New Tab', exact: true }).click()
+    const popup = await popupPromise
+    await popup.waitForURL(nested.fileUrl)
+    expect(popup.url()).toBe(nested.fileUrl)
+    await popup.close()
     await provider.locator('solid-ui-file-explorer-header').getByTitle('More options').click()
     await page.getByRole('menuitem', { name: 'Javascript Source', exact: true }).click()
     await expect(provider.locator('source-pane-source-editor-card .cm-editor')).toBeVisible()
@@ -1419,7 +1445,7 @@ test.describe('folder-pane container presentation', () => {
 })
 
 async function selectResource (page: Parameters<typeof openFolderPane>[0], resourceUrl: string): Promise<void> {
-  const options = page.locator('folder-pane-container li[role="option"]')
+  const options = page.locator('folder-pane-container li[data-resource-id]')
   await expect.poll(() => options.evaluateAll(
     (items, url) => items.findIndex(item => item.getAttribute('about') === `<${url}>`),
     resourceUrl

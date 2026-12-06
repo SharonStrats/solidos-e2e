@@ -50,7 +50,7 @@ test.describe('Manage Access release verification', () => {
 
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
-    await page.locator(`folder-pane-container li[role="option"][about="<${fileUrl}>"]`).click()
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${fileUrl}>"] button.resource-open-button`).click()
 
     const provider = page.locator('folder-pane-content > solid-ui-file-explorer-provider')
     await expect(provider).toHaveCount(1)
@@ -62,7 +62,7 @@ test.describe('Manage Access release verification', () => {
 })
 
 async function openResourceSharingMenu (page: Parameters<typeof openFolderPane>[0], resourceUrl: string) {
-  const resource = page.locator(`folder-pane-container li[role="option"][about="<${resourceUrl}>"]`)
+  const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${resourceUrl}>"]`)
   await expect(resource).toHaveCount(1)
   const actions = resource.locator('solid-ui-resource-actions-menu')
   await actions.getByTitle('More options').click()
@@ -71,8 +71,9 @@ async function openResourceSharingMenu (page: Parameters<typeof openFolderPane>[
 
 async function expectAccessControlDialog (page: Parameters<typeof openFolderPane>[0], subjectUri: string) {
   const modal = page.locator('solid-ui-access-control-modal')
+  const manageAccessDialog = modal.getByRole('dialog', { name: /^Manage Access of / })
   await expect(modal).toHaveCount(1)
-  await expect(modal.locator('solid-ui-dialog dialog')).toBeVisible()
+  await expect(manageAccessDialog).toBeVisible()
   await expect.poll(() => modal.evaluate(element =>
     (element as HTMLElement & { subjectUri?: string }).subjectUri || null
   )).toBe(subjectUri)
@@ -81,7 +82,7 @@ async function expectAccessControlDialog (page: Parameters<typeof openFolderPane
 async function closeAccessControlDialog (page: Parameters<typeof openFolderPane>[0]) {
   const modal = page.locator('solid-ui-access-control-modal')
   await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(modal.locator('solid-ui-dialog dialog')).toHaveCount(0)
+  await expect(modal.getByRole('dialog', { name: /^Manage Access of / })).toHaveCount(0)
 }
 
 async function createIndexedFolder (page: Parameters<typeof openFolderPane>[0], parentUrl: string) {

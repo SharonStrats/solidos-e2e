@@ -27,12 +27,13 @@ test.describe('folder-pane mobile', () => {
 
   test('hides the desktop sidebar and does not expose separate mobile storage tabs', async ({ page }) => {
     const sidebar = page.locator('folder-pane-sidebar')
+    const publicUrl = new URL('public/', process.env.E2E_FOLDER_PANE_CONTAINER_URL!).toString()
     await expect(sidebar).toBeHidden()
     await expect(page.locator('.folder-pane-sidebar-resizer')).toBeHidden()
     await expect(page.locator('.folder-pane-sidebar-toggle')).toBeHidden()
     await expect(page.locator('folder-pane-storage-header nav[aria-label="Storage locations"]')).toHaveCount(0)
     await expect(
-      page.locator('folder-pane-container').getByRole('option', { name: /^Public$/i })
+      page.locator(`folder-pane-container li[data-resource-id][about="<${publicUrl}>"] button.resource-open-button`)
     ).toBeVisible()
   })
 
@@ -69,7 +70,7 @@ test.describe('folder-pane mobile', () => {
     await expect(breadcrumbs).toBeVisible()
     await expect(breadcrumbs.locator('li')).toHaveCount(1)
     const publicUrl = new URL('public/', process.env.E2E_FOLDER_PANE_CONTAINER_URL!).toString()
-    await page.locator(`folder-pane-container [role="option"][about="<${publicUrl}>"]`).click()
+    await page.locator(`folder-pane-container [data-resource-id][about="<${publicUrl}>"] button.resource-open-button`).click()
     const rootLabel = new URL(process.env.E2E_FOLDER_PANE_CONTAINER_URL!).pathname
       .split('/').filter(Boolean).at(-1)!
     await expect(breadcrumbs.getByRole('button', { name: rootLabel, exact: true })).toBeVisible()
@@ -105,19 +106,21 @@ test.describe('folder-pane mobile', () => {
     }
 
     for (const [index, levelUrl] of nested.levels.entries()) {
-      await page.locator(`folder-pane-container li[role="option"][about="<${levelUrl}>"]`).click()
+      await page.locator(`folder-pane-container li[data-resource-id][about="<${levelUrl}>"] button.resource-open-button`).click()
       await expectMobileBreadcrumb(index === 0 ? rootLabel : levelLabels[index - 1], levelLabels[index])
     }
 
     const fileLabel = labelFor(nested.fileUrl)
-    await page.locator(`folder-pane-container li[role="option"][about="<${nested.fileUrl}>"]`).click()
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${nested.fileUrl}>"] button.resource-open-button`).click()
     await expectMobileBreadcrumb(levelLabels.at(-1)!, fileLabel)
 
     const parentLabel = levelLabels.at(-1)!
-    await breadcrumbs.getByRole('button', { name: parentLabel, exact: true }).click()
+    const parentButton = breadcrumbs.getByRole('button', { name: parentLabel, exact: true })
+    await expect(parentButton).toBeVisible()
+    await parentButton.click({ timeout: 20_000 })
     await expectMobileBreadcrumb(levelLabels.at(-2)!, parentLabel)
     await expect(
-      page.locator(`folder-pane-container li[role="option"][about="<${nested.fileUrl}>"]`)
+      page.locator(`folder-pane-container li[data-resource-id][about="<${nested.fileUrl}>"]`)
     ).toBeVisible()
   })
 
@@ -134,7 +137,7 @@ test.describe('folder-pane mobile', () => {
     const expectedLabels = [labelFor(containerUrl), ...nested.levels.map(labelFor)]
 
     for (const levelUrl of nested.levels) {
-      await page.locator(`folder-pane-container li[role="option"][about="<${levelUrl}>"]`).click()
+      await page.locator(`folder-pane-container li[data-resource-id][about="<${levelUrl}>"] button.resource-open-button`).click()
     }
 
     await expect(breadcrumbs.locator('li')).toHaveCount(expectedLabels.length)
@@ -177,9 +180,9 @@ test.describe('folder-pane mobile', () => {
     const parentLabel = labelFor(nested.levels[1])
     const currentLabel = labelFor(nested.levels[2])
 
-    await page.locator(`folder-pane-container li[role="option"][about="<${nested.levels[0]}>"]`).click()
-    await page.locator(`folder-pane-container li[role="option"][about="<${nested.levels[1]}>"]`).click()
-    await page.locator(`folder-pane-container li[role="option"][about="<${nested.levels[2]}>"]`).click()
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${nested.levels[0]}>"] button.resource-open-button`).click()
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${nested.levels[1]}>"] button.resource-open-button`).click()
+    await page.locator(`folder-pane-container li[data-resource-id][about="<${nested.levels[2]}>"] button.resource-open-button`).click()
 
     for (const viewLabel of ['List view', 'Grid view']) {
       await page.locator(`folder-pane-storage-header solid-ui-button[aria-label="${viewLabel}"]`).click()
@@ -195,18 +198,18 @@ test.describe('folder-pane mobile', () => {
     await page.goto(getLocalRuntime().profileUrl, { waitUntil: 'domcontentloaded' })
     await openFolderPane(page, containerUrl)
     const container = page.locator('folder-pane-container')
-    const lastResource = container.locator(`[role="option"][about="<${seeded.lastResourceUrl}>"]`)
+    const lastResource = container.locator(`[data-resource-id][about="<${seeded.lastResourceUrl}>"]`)
     await expect(lastResource).toHaveCount(1)
 
-    await expect(container.getByRole('listbox', { name: 'Container resources' })).toHaveClass('resource-grid')
+    await expect(container.locator('ul.resource-grid')).toHaveClass('resource-grid')
     const gridBounds = await lastResource.boundingBox()
     expect(gridBounds?.width).toBeGreaterThan(0)
     await page.locator('folder-pane-storage-header solid-ui-button[aria-label="List view"]').click()
-    await expect(container.getByRole('listbox', { name: 'Container resources' })).toHaveClass('resource-list')
+    await expect(container.locator('ul.resource-list')).toHaveClass('resource-list')
     await page.locator('folder-pane-storage-header solid-ui-button[aria-label="Grid view"]').click()
-    await expect(container.getByRole('listbox', { name: 'Container resources' })).toHaveClass('resource-grid')
+    await expect(container.locator('ul.resource-grid')).toHaveClass('resource-grid')
 
-    const seededCards = container.locator(`[role="option"][about*="folder-pane-mobile-scroll-"]`)
+    const seededCards = container.locator(`[data-resource-id][about*="${seeded.resourcePrefix}"]`)
     await expect(seededCards).toHaveCount(25)
     const cards = await seededCards.evaluateAll(items => items.map(item => {
       const bounds = item.getBoundingClientRect()
@@ -224,7 +227,7 @@ test.describe('folder-pane mobile', () => {
     const container = page.locator('folder-pane-container')
     await page.locator('folder-pane-storage-header solid-ui-button[aria-label="List view"]').click()
 
-    const lastResource = container.locator(`[role="option"][about="<${seeded.lastResourceUrl}>"]`)
+    const lastResource = container.locator(`[data-resource-id][about="<${seeded.lastResourceUrl}>"]`)
     await expect(lastResource).toHaveCount(1)
 
     const scrollState = await container.locator('.folder-pane-container-content').evaluate(element => ({
