@@ -232,3 +232,51 @@ export async function readAuthenticatedResource (page: Page, url: string): Promi
     return response.text()
   }, url)
 }
+
+/**
+ * Remove a disposable Databrowser fixture after a test.  The seed contains
+ * nested resources and individual tests may add more files, so list and
+ * delete direct children before deleting the container itself.
+ */
+export async function removeDatabrowserResources (page: Page, containerUrl: string): Promise<void> {
+  const listing = await authenticatedRequest(page, containerUrl)
+  if (listing.status === 200) {
+    const members = [...listing.text.matchAll(/<([^>]+)>/g)]
+      .map(match => new URL(match[1], containerUrl).toString())
+      .filter(member => member !== containerUrl &&
+        member.startsWith(containerUrl) &&
+        !member.slice(containerUrl.length).replace(/\/$/, '').includes('/'))
+    for (const member of new Set(members)) {
+      await removeDatabrowserResource(page, member)
+    }
+  } else if (listing.status !== 404) {
+    throw new Error(`Could not list Databrowser fixture ${containerUrl}: HTTP ${listing.status}`)
+  }
+  await removeDatabrowserResource(page, containerUrl)
+}
+
+async function removeDatabrowserResource (page: Page, url: string): Promise<void> {
+  const response = await authenticatedRequest(page, url, 'DELETE')
+  if (![200, 204, 205, 404].includes(response.status)) {
+    throw new Error(`Could not delete Databrowser fixture ${url}: HTTP ${response.status}`)
+  }
+}
+
+async function authenticatedRequest (
+  page: Page,
+  url: string,
+  method = 'GET'
+): Promise<{ status: number, text: string }> {
+  return page.evaluate(async ({ url, method }) => {
+    const session = (window as typeof window & {
+      SolidLogic?: { authSession?: { authFetch?: typeof fetch, fetch?: typeof fetch } }
+    }).SolidLogic?.authSession
+    const fetcher = session?.authFetch ?? session?.fetch
+    if (!fetcher) throw new Error('The Databrowser test has no authenticated Solid session.')
+    const response = await fetcher.call(session, url, {
+      method,
+      headers: method === 'GET' ? { accept: 'text/turtle, */*;q=0.5' } : undefined
+    })
+    return { status: response.status, text: method === 'GET' ? await response.text() : '' }
+  }, { url, method })
+}

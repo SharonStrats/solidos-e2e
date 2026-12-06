@@ -32,6 +32,7 @@ test.describe('Source-pane accessibility', () => {
 
     const editor = page.locator('source-pane-source-editor-card')
     await expect(editor.locator('.cm-editor')).toBeVisible()
+    await expect(editor.locator('.cm-content')).toHaveAccessibleName(/Source editor for .+/)
     const results = await new AxeBuilder({ page })
       .include('source-pane-source-editor-card')
       .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])

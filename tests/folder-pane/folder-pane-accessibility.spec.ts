@@ -41,6 +41,12 @@ test.describe('folder-pane accessibility', () => {
     await expectFolderPaneAxeClean(page)
   })
 
+  test('exposes the active folder as the selected sidebar tree item', async ({ page }) => {
+    const selectedItem = page.locator('folder-pane-sidebar [role="treeitem"][aria-selected="true"]')
+    await expect(selectedItem).toHaveCount(1)
+    await expect(selectedItem).toHaveAccessibleName(/.+/)
+  })
+
   test('passes axe after keyboard navigation and sidebar collapse', async ({ page }) => {
     const tree = page.getByRole('tree')
     await tree.focus()

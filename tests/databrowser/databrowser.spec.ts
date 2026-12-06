@@ -3,6 +3,7 @@ import { authenticateProfileOwner, loginOwnerFromPage } from '../../fixtures/aut
 import { getLocalRuntime } from '../../fixtures/local-runtime.js'
 import {
   readAuthenticatedResource,
+  removeDatabrowserResources,
   seedDatabrowserResources,
   writeAuthenticatedResource,
   type DatabrowserSeed
@@ -60,6 +61,18 @@ test.describe('authenticated mashlib databrowser', () => {
     })
     await authenticateProfileOwner(page)
     seed = await seedDatabrowserResources(page, runtime.podUrl)
+  })
+
+  test.afterEach(async ({ page }) => {
+    if (!seed) return
+    const containerUrl = seed.containerUrl
+    seed = undefined as unknown as DatabrowserSeed
+    try {
+      await removeDatabrowserResources(page, containerUrl)
+    } catch (error) {
+      // Preserve the product assertion while making fixture leaks visible.
+      expect.soft(error, `Could not clean up Databrowser fixture ${containerUrl}`).toBeUndefined()
+    }
   })
 
   test('boots solid-ui-provider, MainContent, OutlineView and the application header', async ({ page }) => {

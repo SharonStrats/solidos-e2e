@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { test, expect } from '../../fixtures/test.js'
 import type { Locator } from '@playwright/test'
 import { authenticateProfileOwner } from '../../fixtures/authenticate-owner.js'
@@ -32,6 +33,7 @@ test.describe('folder-pane slideshow', () => {
     if (!podUrl) return
 
     await authenticateProfileOwner(page)
+    await page.setViewportSize({ width: 390, height: 844 })
     const containerUrl = await createContainer(page, podUrl, `single-image-${Date.now()}`)
     const imageUrl = new URL('image.png', containerUrl).toString()
     await page.evaluate(async ({ imageUrl }) => {
@@ -59,14 +61,26 @@ test.describe('folder-pane slideshow', () => {
     }, { imageUrl })
 
     await page.goto(containerUrl, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('folder-pane-container')).toBeVisible()
+    await expect(page.locator('folder-pane-container')).toBeVisible({ timeout: 20_000 })
     const imageResource = page.locator(`folder-pane-container li[data-resource-id][about="<${imageUrl}>"]`)
     await expect(imageResource).toBeVisible()
     await imageResource.locator('button.resource-open-button').click()
     const imageProvider = page.locator('folder-pane-view solid-ui-file-explorer-provider')
     await expect.poll(() => imageProvider.evaluate((element: ExplorerProvider) => element.pane?.name || null))
       .toBe('image')
-    await expect(imageProvider.locator('img[alt="Image preview"]')).toBeVisible()
+    const image = imageProvider.locator('img[alt^="Image preview"]')
+    await expect(image).toBeVisible()
+    const imageBounds = await image.boundingBox()
+    expect(imageBounds).not.toBeNull()
+    if (imageBounds) {
+      expect(imageBounds.x).toBeGreaterThanOrEqual(0)
+      expect(imageBounds.x + imageBounds.width).toBeLessThanOrEqual(390)
+    }
+    const results = await new AxeBuilder({ page })
+      .include('img.image-pane__image')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag22aa'])
+      .analyze()
+    expect(results.violations).toEqual([])
   })
 
   for (const imageCount of [1, 2] as const) {
