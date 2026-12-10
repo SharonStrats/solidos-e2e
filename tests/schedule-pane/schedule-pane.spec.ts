@@ -118,6 +118,7 @@ test.describe('schedule pane', () => {
   })
 
   test('switches duration and proposal controls when All Day changes', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
     const resourceUrl = await createSchedule(page)
     try {
       const details = page.locator('solid-panes-schedule-details')
@@ -132,6 +133,46 @@ test.describe('schedule pane', () => {
       await expect(authors).toHaveCount(1)
       await details.getByRole('button', { name: 'Add more authors', exact: true }).click()
       await expect(authors).toHaveCount(2)
+
+      const authorRows = details.locator('.author-fields .hoverControl')
+      await expect(authorRows).toHaveCount(2)
+      for (const row of await authorRows.all()) {
+        const layout = await row.evaluate(element => {
+          const name = element.querySelector<HTMLElement>('input[aria-label="Author name"]')
+          const email = element.querySelector<HTMLElement>('input[aria-label="Author email"]')
+          const remove = element.querySelector<HTMLElement>('[data-testid="deleteButtonWithCheck"]')
+          if (!name || !email || !remove) throw new Error('Author row is missing its controls')
+          const number = getComputedStyle(element, '::before')
+          return {
+            display: getComputedStyle(element).display,
+            number: number.content,
+            fieldNumber: getComputedStyle(name.parentElement!.parentElement!, '::before').content,
+            name: name.getBoundingClientRect().toJSON(),
+            email: email.getBoundingClientRect().toJSON(),
+            remove: remove.getBoundingClientRect().toJSON()
+          }
+        })
+        expect(layout.display).toBe('grid')
+        expect(layout.number).toContain('counter(schedule-author)')
+        expect(layout.fieldNumber).toBe('none')
+        expect(Math.abs(layout.name.y - layout.email.y)).toBeLessThan(2)
+        expect(layout.email.x).toBeGreaterThan(layout.name.x + layout.name.width - 1)
+        expect(layout.remove.x).toBeGreaterThan(layout.email.x + layout.email.width - 1)
+        expect(Math.abs(
+          layout.remove.y + layout.remove.height / 2 - (layout.name.y + layout.name.height / 2)
+        )).toBeLessThan(2)
+      }
+
+      await page.setViewportSize({ width: 600, height: 900 })
+      const mobileLayout = await authorRows.first().evaluate(element => {
+        const name = element.querySelector<HTMLElement>('input[aria-label="Author name"]')
+        const email = element.querySelector<HTMLElement>('input[aria-label="Author email"]')
+        if (!name || !email) throw new Error('Author row is missing its fields')
+        return { name: name.getBoundingClientRect().toJSON(), email: email.getBoundingClientRect().toJSON() }
+      })
+      expect(Math.abs(mobileLayout.name.x - mobileLayout.email.x)).toBeLessThan(2)
+      expect(mobileLayout.email.y).toBeGreaterThan(mobileLayout.name.y)
+      await page.setViewportSize({ width: 1280, height: 900 })
 
       const toggle = page.locator('button.schedule-pane__all-day-toggle')
       await expect(toggle).toBeVisible()
