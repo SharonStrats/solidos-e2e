@@ -125,6 +125,23 @@ Both access-control wrappers forward Playwright arguments. For focused reruns,
 use `npm run test:access-control -- --grep "test name"` or
 `npm run test:access-control:server -- --grep "test name"`.
 
+### Schedule pane
+
+Build `solid-panes` and then `mashlib` before running against the local app.
+From this workspace:
+
+```bash
+npm run setup:local
+E2E_RUN_SCHEDULE_PANE=true E2E_RUN_LOCAL_PROFILE=true E2E_USE_LOCAL_RUNTIME=true \
+  npx playwright test tests/schedule-pane/schedule-pane.spec.ts
+E2E_PIVOT_DATA_ROOT=/absolute/path/to/pivot/data npm run cleanup:local
+```
+
+The schedule suite covers wizard navigation, all-day mode and proposal controls,
+failed all-day saves, persisted availability, response refresh, repeated editing,
+and placement of poll actions below the results. The email button opens a
+`mailto:` draft in the user's mail app; it does not send mail through Pivot.
+
 There are three functional test modes:
 
 1. **Public profile reads** — run against a readable profile, including a
