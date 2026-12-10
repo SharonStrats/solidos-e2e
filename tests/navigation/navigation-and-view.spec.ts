@@ -34,6 +34,10 @@ declare global {
       profileHeadingSeen: boolean
       releaseAuth: () => void
     }
+    storageFlashObservation?: {
+      legacyRowSeen: boolean
+      stop: () => void
+    }
   }
 }
 
@@ -93,6 +97,42 @@ test.describe('logged in, viewing my own content', () => {
     await expect(page.locator('solid-panes-navbar')).toBeHidden()
     await selectAccountItem(page, 'Profile')
     await expectProfileView(page)
+  })
+
+  test('opening Storage does not flash collapsed outline controls', async ({ page }) => {
+    const targets = navigationTargets()
+    await page.goto(targets.ownerProfile, { waitUntil: 'domcontentloaded' })
+    await expectExplorerView(page)
+    await selectAccountItem(page, 'Profile')
+    await expectProfileView(page)
+    await page.evaluate(() => {
+      const outline = document.getElementById('OutlineView')
+      if (!outline) throw new Error('The outline host is unavailable.')
+      const observation = {
+        legacyRowSeen: false,
+        stop: () => observer.disconnect()
+      }
+      const observer = new MutationObserver(records => {
+        observation.legacyRowSeen ||= !!outline.querySelector('.outline-subject-block > .obj') ||
+          records.some(record => record.target instanceof Element &&
+            record.target.matches('.outline-subject-block') &&
+            [...record.addedNodes, ...record.removedNodes].some(node =>
+              node instanceof Element && node.matches('.obj')
+            ))
+      })
+      window.storageFlashObservation = observation
+      observer.observe(outline, { childList: true, subtree: true })
+    })
+    try {
+      await selectAccountItem(page, await findStorageMenuItem(page))
+      await expectExplorerView(page)
+      expect(await page.evaluate(() => window.storageFlashObservation?.legacyRowSeen)).toBe(false)
+    } finally {
+      await page.evaluate(() => {
+        window.storageFlashObservation?.stop()
+        delete window.storageFlashObservation
+      })
+    }
   })
 
   test('a direct resource keeps both storage and file headers', async ({ page }) => {
