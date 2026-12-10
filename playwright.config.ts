@@ -11,6 +11,7 @@ const singleWorker = Boolean(process.env.CI) ||
   process.env.E2E_RUN_ACCESS_CONTROL === 'true' ||
   process.env.E2E_RUN_ACCESS_CONTROL_SERVER === 'true' ||
   process.env.E2E_RUN_QUESTIONAIRE_PANE === 'true' ||
+  process.env.E2E_RUN_SCHEDULE_PANE === 'true' ||
   process.env.E2E_RUN_HUMAN_READABLE === 'true' ||
   process.env.E2E_RUN_PAD_COLLAB === 'true'
 const runtimeFile = process.env.E2E_RUNTIME_FILE || '.e2e-runtime.json'

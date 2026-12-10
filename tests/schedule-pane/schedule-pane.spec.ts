@@ -1,0 +1,150 @@
+import { expect, test as baseTest } from '../../fixtures/test.js'
+import type { Page } from '@playwright/test'
+import { authenticateProfileOwner } from '../../fixtures/authenticate-owner.js'
+import { getLocalRuntime } from '../../fixtures/local-runtime.js'
+import { openFolderPane } from '../../fixtures/open-folder-pane.js'
+
+const test = baseTest.extend({})
+
+async function authenticatedRequest (page: Page, url: string, method = 'GET') {
+  return page.evaluate(async ({ url, method }) => {
+    const session = (window as typeof window & {
+      SolidLogic?: { authSession?: { fetch?: typeof fetch, authFetch?: typeof fetch } }
+    }).SolidLogic?.authSession
+    const authenticatedFetch = session?.authFetch ?? session?.fetch
+    if (!authenticatedFetch) throw new Error('No authenticated Solid session.')
+    const response = await authenticatedFetch.call(session, url, {
+      method,
+      headers: method === 'GET' ? { accept: 'text/turtle, */*;q=0.5' } : undefined
+    })
+    return { status: response.status, text: method === 'GET' ? await response.text() : '' }
+  }, { url, method })
+}
+
+async function createSchedule (page: Page): Promise<string> {
+  const runtime = getLocalRuntime()
+  await authenticateProfileOwner(page)
+  await openFolderPane(page, runtime.podUrl)
+
+  const header = page.locator('folder-pane-storage-header')
+  const panes = await header.evaluate(element =>
+    ((element as HTMLElement & { availablePanes?: Array<{ name: string }> }).availablePanes ?? [])
+      .map(pane => pane.name)
+  )
+  const scheduleIndex = panes.indexOf('schedule')
+  expect(scheduleIndex, 'The Add menu must expose the schedule pane.').toBeGreaterThanOrEqual(0)
+
+  const name = `e2e-schedule-${Date.now()}`
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^New / }).nth(scheduleIndex).click()
+  const dialog = page.locator('folder-pane-create-dialog')
+  await dialog.locator('input').fill(name)
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+
+  const resourceUrl = new URL(`${encodeURIComponent(name)}/`, runtime.podUrl).toString()
+  const detailsUrl = new URL('details.ttl#event', resourceUrl).toString()
+  await expect.poll(
+    async () => (await authenticatedRequest(page, new URL('details.ttl', resourceUrl).toString())).status,
+    { timeout: 60_000 }
+  ).toBe(200)
+  await page.goto(detailsUrl, { waitUntil: 'domcontentloaded' })
+  await expect.poll(async () =>
+    page.locator('solid-ui-file-explorer-provider').evaluateAll(elements =>
+      elements
+        .map(element => (element as HTMLElement & { pane?: { name?: string } }).pane?.name)
+        .includes('schedule')
+    )
+  ).toBe(true)
+  return resourceUrl
+}
+
+async function removeSchedule (page: Page, resourceUrl: string) {
+  for (const file of ['details.ttl', 'results.ttl']) {
+    const response = await authenticatedRequest(page, new URL(file, resourceUrl).toString(), 'DELETE')
+    expect(response.status, `Could not remove ${file}`).toBeGreaterThanOrEqual(200)
+    expect(response.status).toBeLessThan(300)
+  }
+  const response = await authenticatedRequest(page, resourceUrl, 'DELETE')
+  expect(response.status, `Could not remove ${resourceUrl}`).toBeGreaterThanOrEqual(200)
+  expect(response.status).toBeLessThan(300)
+}
+
+test.describe('schedule pane', () => {
+  test.setTimeout(120_000)
+
+  test.beforeEach(() => {
+    test.skip(
+      process.env.E2E_RUN_SCHEDULE_PANE !== 'true' ||
+      process.env.E2E_RUN_LOCAL_PROFILE !== 'true' ||
+      process.env.E2E_USE_LOCAL_RUNTIME !== 'true',
+      'Run setup:local with E2E_RUN_SCHEDULE_PANE, E2E_RUN_LOCAL_PROFILE and E2E_USE_LOCAL_RUNTIME enabled.'
+    )
+  })
+
+  test('renders the Lit wizard sections and schedule actions', async ({ page }) => {
+    const resourceUrl = await createSchedule(page)
+    try {
+      await expect(page.locator('h2.schedule-pane__wizard-title')).toHaveText('Schedule an Event')
+      const wizard = page.locator('solid-panes-schedule-navbar')
+      await expect(wizard).toBeVisible()
+      await expect(wizard.getByRole('tab')).toHaveCount(3)
+      await expect(wizard.getByRole('tab', { name: 'Event details' })).toHaveAttribute('aria-selected', 'true')
+
+      const sections = page.locator('solid-panes-schedule-section')
+      await expect(sections).toHaveCount(3)
+      const labels = ['Event details', 'Time proposals', 'Invitees']
+      for (const activeIndex of [0, 1, 2, 0]) {
+        await wizard.getByRole('tab', { name: labels[activeIndex], exact: true }).click()
+        await sections.nth(activeIndex).locator('input, textarea').last().scrollIntoViewIfNeeded()
+        await expect(page.locator('solid-panes-schedule-section[active]')).toHaveCount(1)
+        for (let index = 0; index < labels.length; index++) {
+          if (index === activeIndex) {
+            await expect(sections.nth(index)).toBeVisible()
+            await expect(sections.nth(index).getByRole('heading', { level: 3 })).toHaveText(labels[index])
+          } else {
+            await expect(sections.nth(index)).toBeHidden()
+            await expect(sections.nth(index)).toHaveJSProperty('offsetHeight', 0)
+          }
+        }
+        if (activeIndex === 1) {
+          await expect(sections.nth(1).getByRole('button', { name: 'Add more time proposals' })).toBeVisible()
+        } else if (activeIndex === 2) {
+          await expect(sections.nth(2).getByRole('button', { name: 'Add more invitees' })).toBeVisible()
+        }
+      }
+    } finally {
+      await removeSchedule(page, resourceUrl)
+    }
+  })
+
+  test('switches duration and proposal controls when All Day changes', async ({ page }) => {
+    const resourceUrl = await createSchedule(page)
+    try {
+      const toggle = page.locator('button.schedule-pane__all-day-toggle')
+      if (await toggle.getAttribute('aria-pressed') !== 'true') {
+        await toggle.click()
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      }
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.getByText('How many days?', { exact: true })).toBeVisible()
+      await expect(page.getByText('Duration (mins)', { exact: true })).toHaveCount(0)
+
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+      await expect(page.getByText('Duration (mins)', { exact: true })).toBeVisible()
+      await expect(page.getByText('How many days?', { exact: true })).toHaveCount(0)
+
+      const wizard = page.locator('solid-panes-schedule-navbar')
+      await wizard.getByRole('tab', { name: 'Time proposals' }).click()
+      await expect(page.locator('input[type="datetime-local"], input[type="datetime"]')).toHaveCount(2)
+
+      await wizard.getByRole('tab', { name: 'Event details' }).click()
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.getByText('How many days?', { exact: true })).toBeVisible()
+      await expect(page.getByText('Duration (mins)', { exact: true })).toHaveCount(0)
+    } finally {
+      await removeSchedule(page, resourceUrl)
+    }
+  })
+})
