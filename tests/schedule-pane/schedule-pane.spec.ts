@@ -120,7 +120,21 @@ test.describe('schedule pane', () => {
   test('switches duration and proposal controls when All Day changes', async ({ page }) => {
     const resourceUrl = await createSchedule(page)
     try {
+      const details = page.locator('solid-panes-schedule-details')
+      const title = details.locator('.summary input')
+      await title.fill('Schedule details persistence')
+      await title.press('Tab')
+      await expect.poll(async () => (
+        await authenticatedRequest(page, new URL('details.ttl', resourceUrl).toString())
+      ).text).toContain('Schedule details persistence')
+
+      const authors = details.getByRole('textbox', { name: 'Author name', exact: true })
+      await expect(authors).toHaveCount(1)
+      await details.getByRole('button', { name: 'Add more authors', exact: true }).click()
+      await expect(authors).toHaveCount(2)
+
       const toggle = page.locator('button.schedule-pane__all-day-toggle')
+      await expect(toggle).toBeVisible()
       if (await toggle.getAttribute('aria-pressed') !== 'true') {
         await toggle.click()
         await expect(toggle).toHaveAttribute('aria-pressed', 'true')
@@ -133,6 +147,8 @@ test.describe('schedule pane', () => {
       await expect(toggle).toHaveAttribute('aria-pressed', 'false')
       await expect(page.getByText('Duration (mins)', { exact: true })).toBeVisible()
       await expect(page.getByText('How many days?', { exact: true })).toHaveCount(0)
+      await expect(title).toHaveValue('Schedule details persistence')
+      await expect(authors).toHaveCount(2)
 
       const wizard = page.locator('solid-panes-schedule-navbar')
       await wizard.getByRole('tab', { name: 'Time proposals' }).click()
@@ -143,6 +159,8 @@ test.describe('schedule pane', () => {
       await expect(toggle).toHaveAttribute('aria-pressed', 'true')
       await expect(page.getByText('How many days?', { exact: true })).toBeVisible()
       await expect(page.getByText('Duration (mins)', { exact: true })).toHaveCount(0)
+      await expect(title).toHaveValue('Schedule details persistence')
+      await expect(authors).toHaveCount(2)
     } finally {
       await removeSchedule(page, resourceUrl)
     }
