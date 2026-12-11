@@ -421,7 +421,7 @@ test.describe('folder-pane Add menu panes', () => {
             } else if (paneName === 'pad') {
               await expect(soloProvider.locator('.paneDiv table input[type="text"]').first()).toBeVisible()
             } else {
-              await expect(soloProvider.getByRole('button', { name: 'continue ->', exact: true })).toBeVisible()
+              await expect(soloProvider.getByRole('heading', { name: 'Schedule an Event', exact: true })).toBeVisible()
             }
           }
           await assertApplicationContent()

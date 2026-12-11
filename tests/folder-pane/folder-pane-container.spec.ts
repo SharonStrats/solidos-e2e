@@ -1166,7 +1166,9 @@ test.describe('folder-pane container presentation', () => {
         return response.text()
       }, documentUrl)
       console.log('[dokieli-e2e] verified saved content')
-      expect(saved).toContain(`<h1>${editedHeading}</h1>`)
+      const savedHeading = await page.evaluate(html =>
+        new DOMParser().parseFromString(html, 'text/html').querySelector('h1')?.textContent, saved)
+      expect(savedHeading).toBe(editedHeading)
       await page.locator('folder-pane-sidebar li[aria-label="Home"] > .resource-row').click()
       const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${documentUrl}>"]`)
       await expect(resource).toHaveCount(1)
