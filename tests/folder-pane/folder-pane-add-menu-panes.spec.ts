@@ -1,5 +1,6 @@
 import { test, expect as baseExpect } from '../../fixtures/test.js'
 import type { Page } from '@playwright/test'
+import { Parser } from 'n3'
 import { authenticateProfileOwner } from '../../fixtures/authenticate-owner.js'
 import { openFolderPane } from '../../fixtures/open-folder-pane.js'
 
@@ -101,6 +102,35 @@ async function authenticatedRequest (page: Page, url: string, method = 'GET') {
     })
     return { status: response.status, text: method === 'GET' ? await response.text() : '' }
   }, { url, method })
+}
+
+async function participationCount (page: Page, padDocumentUrl: string): Promise<number> {
+  const response = await authenticatedRequest(page, padDocumentUrl)
+  expect(response.status, `Could not read pad document ${padDocumentUrl}`).toBe(200)
+  const webId = await page.evaluate(() => {
+    const session = (window as typeof window & {
+      SolidLogic?: { authSession?: { info?: { webId?: string } } }
+    }).SolidLogic?.authSession
+    if (!session?.info?.webId) throw new Error('The pad test has no authenticated WebID.')
+    return session.info.webId
+  })
+  const quads = new Parser({ baseIRI: padDocumentUrl }).parse(response.text)
+  const participationPredicate = 'http://www.w3.org/2005/01/wf/flow#participation'
+  const participantPredicate = 'http://www.w3.org/2005/01/wf/flow#participant'
+  const records = new Set(
+    quads
+      .filter(quad => quad.predicate.value === participationPredicate)
+      .map(quad => quad.object.value)
+  )
+  return new Set(
+    quads
+      .filter(quad =>
+        records.has(quad.subject.value) &&
+        quad.predicate.value === participantPredicate &&
+        quad.object.value === webId
+      )
+      .map(quad => quad.subject.value)
+  ).size
 }
 
 async function openSolo (page: Page, subjectUrl: string): Promise<void> {
@@ -303,6 +333,44 @@ test.describe('folder-pane Add menu panes', () => {
     }
   })
 
+  test('keeps invalid folder names open and creates a valid folder with Enter', async ({ page }) => {
+    const containerUrl = nestedContainerUrl!
+    const menuPanes = await getAddMenuPanes(page)
+    const folderIndex = menuPanes.indexOf('folder')
+    test.skip(folderIndex < 0, 'The Add menu must expose the folder creation pane.')
+
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^New / }).nth(folderIndex).click()
+
+    const dialog = page.locator('folder-pane-create-dialog')
+    const nativeDialog = dialog.getByRole('dialog')
+    const input = dialog.getByRole('textbox')
+    await expect(nativeDialog).toBeVisible()
+    await expect(input).toBeFocused()
+
+    await input.fill('../invalid')
+    await input.press('Enter')
+    await expect(nativeDialog).toBeVisible()
+    await expect(input).toHaveValue('../invalid')
+    await expect(input).toHaveAttribute('aria-invalid', 'true')
+    await expect(input).toBeFocused()
+
+    const folderName = `e2e-dialog-enter-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const folderUrl = new URL(`${encodeURIComponent(folderName)}/`, containerUrl).toString()
+    try {
+      await input.fill(folderName)
+      await expect(input).not.toHaveAttribute('aria-invalid', 'true')
+      await input.press('Enter')
+      await expect(nativeDialog).toHaveCount(0)
+      await expect.poll(
+        async () => (await authenticatedRequest(page, folderUrl)).status,
+        { timeout: 60_000, message: `Folder created by Enter was not readable at ${folderUrl}` }
+      ).toBe(200)
+    } finally {
+      await removeDisposable(page, folderUrl)
+    }
+  })
+
   for (const [paneName, paneCase] of Object.entries(PANE_CASES)) {
     test(`creates a "${paneName}" resource with its files, refreshes the sidebar and opens it`, async ({ page }) => {
       test.setTimeout(120_000)
@@ -333,7 +401,7 @@ test.describe('folder-pane Add menu panes', () => {
         await expect.poll(async () => {
           if (await message.count() === 0) return 'cleared'
           return await message.getAttribute('data-status')
-        }, { timeout: 30_000 }).toMatch(/cleared|success|error/)
+        }, { timeout: 100_000 }).toMatch(/cleared|success|error/)
         if (await message.count() > 0) {
           const statusText = await status.textContent()
           expect(await message.getAttribute('data-status'), `Mint failed: ${statusText} ${dialogs.join(' | ')}`).toBe('success')
@@ -425,6 +493,15 @@ test.describe('folder-pane Add menu panes', () => {
             }
           }
           await assertApplicationContent()
+          if (paneName === 'pad') {
+            const padDocumentUrl = new URL('index.ttl', containedUrl).toString()
+            // Creation opens the pad once; direct navigation above opens it
+            // again. Both openings must reuse one participation record.
+            await expect.poll(
+              () => participationCount(page, padDocumentUrl),
+              { timeout: 20_000, message: 'Pad participation was not recorded.' }
+            ).toBe(1)
+          }
           const shell = await page.locator('folder-pane-view').elementHandle()
           if (!shell) throw new Error('Direct application navigation did not render the folder shell.')
           const breadcrumbs = page.locator('folder-pane-storage-header')

@@ -320,6 +320,39 @@ test.describe('folder-pane deletion', () => {
     expect(unknownRequests).toEqual([`${unknownRoot}settings/`, unknownRoot])
   })
 
+  test('deletes a file from its folder item menu after confirmation', async ({ page }) => {
+    test.setTimeout(120_000)
+    const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+    const fileName = `folder-pane-item-delete-${Date.now()}.ttl`
+    const fileUrl = new URL(fileName, containerUrl).toString()
+    await createResource(page, containerUrl, fileName, '<> <http://purl.org/dc/terms/title> "Delete item test".', 'text/turtle')
+
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await openFolderPane(page, containerUrl)
+      const resource = page.locator(`folder-pane-container li[data-resource-id][about="<${fileUrl}>"]`)
+      await expect(resource).toBeVisible()
+
+      await resource.getByTitle('More options').click()
+      await resource.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+      const dialog = page.locator('resource-delete-dialog')
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(dialog).toHaveCount(0)
+      expect((await authenticatedFetch(page, fileUrl)).ok).toBeTruthy()
+
+      await resource.getByTitle('More options').click()
+      await resource.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+      await expect.poll(async () => (await authenticatedFetch(page, fileUrl)).status).toBe(404)
+      await expect(resource).toHaveCount(0)
+    } finally {
+      if (!page.isClosed()) {
+        const response = await authenticatedFetch(page, fileUrl, { method: 'DELETE' })
+        expect(response.ok || response.status === 404, `Could not clean up ${fileUrl}: ${response.status}`).toBeTruthy()
+      }
+    }
+  })
+
   test('deletes a file from its three-dots menu after confirmation', async ({ page }) => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const fileName = `folder-pane-menu-delete-${Date.now()}.ttl`
