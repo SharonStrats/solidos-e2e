@@ -459,6 +459,129 @@ test.describe('folder-pane deletion', () => {
     }
   })
 
+  for (const [paneName, subjectPath, files] of [
+    ['pad', 'index.ttl#this', ['index.ttl']],
+    ['schedule', 'details.ttl#event', ['details.ttl', 'results.ttl']]
+  ] as const) {
+    test(`returns to the parent after deleting the selected ${paneName} application`, async ({ page }) => {
+      test.setTimeout(120_000)
+      const parentUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+      const name = `delete-application-${paneName}-${Date.now()}`
+      const containerUrl = new URL(`${name}/`, parentUrl).toString()
+      const subjectUrl = new URL(subjectPath, containerUrl).toString()
+      const header = page.locator('folder-pane-storage-header')
+      await expect.poll(() => header.evaluate((element, paneName) =>
+        (element as HTMLElement & { availablePanes?: Array<{ name: string }> }).availablePanes
+          ?.findIndex(pane => pane.name === paneName) ?? -1,
+        paneName
+      )).toBeGreaterThanOrEqual(0)
+      const paneIndex = await header.evaluate((element, paneName) =>
+        (element as HTMLElement & { availablePanes: Array<{ name: string }> }).availablePanes
+          .findIndex(pane => pane.name === paneName), paneName)
+
+      try {
+        await header.getByRole('button', { name: 'Add', exact: true }).click()
+        await header.getByRole('menuitem', { name: /^New / }).nth(paneIndex).click()
+        const createDialog = page.locator('folder-pane-create-dialog')
+        await createDialog.locator('input').fill(name)
+        await createDialog.getByRole('button', { name: 'Create', exact: true }).click()
+
+        const view = page.locator('folder-pane-view')
+        await expect.poll(() => view.evaluate(element =>
+          (element as HTMLElement & { selectedResource?: { uri: string } }).selectedResource?.uri
+        )).toBe(subjectUrl)
+        const provider = page.locator('folder-pane-content solid-ui-file-explorer-provider')
+        await expect(provider).toHaveJSProperty('subjectUri', subjectUrl)
+        const menu = header.locator('solid-ui-resource-actions-menu')
+        await expect(menu).toHaveJSProperty('subjectUri', containerUrl)
+        await expect.poll(() => menu.evaluate(element =>
+          typeof (element as HTMLElement & { handleDeleteClick?: unknown }).handleDeleteClick
+        )).toBe('function')
+
+        await menu.getByTitle('More options').click()
+        await menu.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+        await page.locator('resource-delete-dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+
+        await expect.poll(async () => (await authenticatedFetch(page, containerUrl)).status).toBe(404)
+        await expect.poll(() => view.evaluate(element =>
+          (element as HTMLElement & { selectedResource?: { uri: string } }).selectedResource?.uri
+        )).toBe(parentUrl)
+        await expect.poll(() => page.locator('folder-pane-content folder-pane-container').evaluate(element =>
+          (element as HTMLElement & { subject?: { uri: string } }).subject?.uri
+        )).toBe(parentUrl)
+        await expect(menu).toHaveJSProperty('subjectUri', parentUrl)
+        await expect(provider).toHaveCount(0)
+        await expect(page.locator(`folder-pane-container li[about="<${containerUrl}>"]`)).toHaveCount(0)
+      } finally {
+        for (const url of [...files.map(file => new URL(file, containerUrl).toString()), containerUrl]) {
+          const response = await authenticatedFetch(page, url, { method: 'DELETE' })
+          expect(response.ok || response.status === 404, `Could not clean up ${url}: ${response.status}`).toBeTruthy()
+        }
+      }
+    })
+  }
+
+  test('retains stored container permissions when deletion metadata fails', async ({ page }) => {
+    const parentUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
+    const containerUrl = await createContainer(page, parentUrl, `delete-metadata-failure-${Date.now()}`)
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    let releaseGet = () => {}
+    const getGate = new Promise<void>(resolve => { releaseGet = resolve })
+    await page.route(containerUrl, async route => {
+      if (route.request().method() === 'GET') {
+        const response = await route.fetch()
+        await getGate
+        await route.fulfill({
+          response,
+          headers: { ...response.headers(), 'wac-allow': 'user="read write control", public="read"' }
+        })
+      } else {
+        await route.continue()
+      }
+    })
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await openFolderPane(page, parentUrl)
+      await page.evaluate(containerUrl => {
+        const target = window as typeof window & {
+          folderPaneMetadataFailures?: number
+          SolidLogic: { solidLogicSingleton: { resource: {
+            fetchMetadataWithDelete: (subject: { uri: string }) => Promise<unknown>
+          } } }
+        }
+        const resource = target.SolidLogic.solidLogicSingleton.resource
+        const original = resource.fetchMetadataWithDelete.bind(resource)
+        target.folderPaneMetadataFailures = 0
+        resource.fetchMetadataWithDelete = async subject => {
+          if (subject.uri === containerUrl) {
+            target.folderPaneMetadataFailures!++
+            throw new Error('Folder-pane deletion metadata failure')
+          }
+          return original(subject)
+        }
+      }, containerUrl)
+      releaseGet()
+      const resource = page.locator(`folder-pane-container li[about="<${containerUrl}>"]`)
+      await resource.scrollIntoViewIfNeeded()
+      const menu = resource.locator('solid-ui-resource-actions-menu')
+      await expect.poll(() => page.evaluate(() =>
+        (window as typeof window & { folderPaneMetadataFailures?: number }).folderPaneMetadataFailures
+      )).toBeGreaterThan(0)
+      await expect(menu).toHaveJSProperty('canManageAccess', true)
+      await expect.poll(() => menu.evaluate(element =>
+        typeof (element as HTMLElement & { handleDeleteClick?: unknown }).handleDeleteClick
+      )).toBe('undefined')
+      await expect(resource.getByRole('img', { name: 'Public', exact: true })).toBeVisible()
+      expect(errors).toEqual([])
+    } finally {
+      releaseGet()
+      await page.unroute(containerUrl)
+      const response = await authenticatedFetch(page, containerUrl, { method: 'DELETE' })
+      expect(response.ok || response.status === 404, `Could not clean up ${containerUrl}: ${response.status}`).toBeTruthy()
+    }
+  })
+
   test('keeps delete actions available when a malformed DOCX preview fails', async ({ page }) => {
     const containerUrl = process.env.E2E_FOLDER_PANE_CONTAINER_URL!
     const fileName = `folder-pane-malformed-${Date.now()}.docx`
