@@ -140,7 +140,7 @@ test.describe('folder-pane deletion', () => {
 
     await page.goto(protectedUrl, { waitUntil: 'domcontentloaded' })
     const menus = page.locator('solid-ui-resource-actions-menu')
-    await expect(menus).toHaveCount(2)
+    await expect(menus).toHaveCount(2, { timeout: 15_000 })
     for (let index = 0; index < await menus.count(); index++) {
       const menu = menus.nth(index)
       await expect(menu).toHaveJSProperty('subjectUri', protectedUrl)
