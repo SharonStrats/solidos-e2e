@@ -139,8 +139,14 @@ E2E_PIVOT_DATA_ROOT=/absolute/path/to/pivot/data npm run cleanup:local
 
 The schedule suite covers wizard navigation, all-day mode and proposal controls,
 failed all-day saves, persisted availability, response refresh, repeated editing,
-and placement of poll actions below the results. The email button opens a
-`mailto:` draft in the user's mail app; it does not send mail through Pivot.
+placement of poll actions in the header, visible and aligned author/time/
+invitee delete controls, and the ready-poll sharing flow. It also checks
+email-only invitees, consolidation with the signed-in user's email, stable rows
+after refresh, owner/public ACL grants, rejection of viewer details writes, and
+persisted viewer availability. Creation waits for the final ACL write before
+navigating away; RDF assertions parse Turtle so relative URIs are supported.
+The share dialog can open a `mailto:` draft in the user's mail app; it does not
+send mail through Pivot.
 
 There are three functional test modes:
 
