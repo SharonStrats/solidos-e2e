@@ -11,5 +11,6 @@ storage-state/
 tests/questionaire-pane/*
 !tests/questionaire-pane/
 !tests/questionaire-pane/standalone.spec.ts
+!tests/questionaire-pane/questionnaire-results.spec.ts
 *.local.json
 .DS_Store
